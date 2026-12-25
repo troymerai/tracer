@@ -1,0 +1,228 @@
+<xbrli:xbrl xmlns:xbrli="http://www.xbrl.org/2003/instance" xmlns:dart="http://dart.fss.or.kr/taxonomy/2026-01-31/ifrs/dart" xmlns:ifrs-full="https://xbrl.ifrs.org/taxonomy/2024-03-27/ifrs-full" xmlns:xbrldi="http://xbrl.org/2006/xbrldi" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://dart.fss.or.kr/taxonomy/2026-09-30/entity00833064 entity00833064_2026-09-30.xsd">
+  <xbrli:context id="CFY2026dTQA_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember">
+    <xbrli:entity>
+      <xbrli:identifier scheme="http://dart.fss.or.kr/ifrs/CIK">00833064</xbrli:identifier>
+      <xbrli:segment>
+        <xbrldi:explicitMember dimension="ifrs-full:ConsolidatedAndSeparateFinancialStatementsAxis">ifrs-full:ConsolidatedMember</xbrldi:explicitMember>
+      </xbrli:segment>
+    </xbrli:entity>
+    <xbrli:period>
+      <xbrli:startDate>2026-01-01</xbrli:startDate>
+      <xbrli:endDate>2026-09-30</xbrli:endDate>
+    </xbrli:period>
+  </xbrli:context>
+  <xbrli:context id="CFY2026dTQA_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_SeparateMember">
+    <xbrli:entity>
+      <xbrli:identifier scheme="http://dart.fss.or.kr/ifrs/CIK">00833064</xbrli:identifier>
+      <xbrli:segment>
+        <xbrldi:explicitMember dimension="ifrs-full:ConsolidatedAndSeparateFinancialStatementsAxis">ifrs-full:SeparateMember</xbrldi:explicitMember>
+      </xbrli:segment>
+    </xbrli:entity>
+    <xbrli:period>
+      <xbrli:startDate>2026-01-01</xbrli:startDate>
+      <xbrli:endDate>2026-09-30</xbrli:endDate>
+    </xbrli:period>
+  </xbrli:context>
+  <xbrli:context id="CFY2026dTQQ_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember">
+    <xbrli:entity>
+      <xbrli:identifier scheme="http://dart.fss.or.kr/ifrs/CIK">00833064</xbrli:identifier>
+      <xbrli:segment>
+        <xbrldi:explicitMember dimension="ifrs-full:ConsolidatedAndSeparateFinancialStatementsAxis">ifrs-full:ConsolidatedMember</xbrldi:explicitMember>
+      </xbrli:segment>
+    </xbrli:entity>
+    <xbrli:period>
+      <xbrli:startDate>2026-07-01</xbrli:startDate>
+      <xbrli:endDate>2026-09-30</xbrli:endDate>
+    </xbrli:period>
+  </xbrli:context>
+  <xbrli:context id="CFY2026dTQQ_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_SeparateMember">
+    <xbrli:entity>
+      <xbrli:identifier scheme="http://dart.fss.or.kr/ifrs/CIK">00833064</xbrli:identifier>
+      <xbrli:segment>
+        <xbrldi:explicitMember dimension="ifrs-full:ConsolidatedAndSeparateFinancialStatementsAxis">ifrs-full:SeparateMember</xbrldi:explicitMember>
+      </xbrli:segment>
+    </xbrli:entity>
+    <xbrli:period>
+      <xbrli:startDate>2026-07-01</xbrli:startDate>
+      <xbrli:endDate>2026-09-30</xbrli:endDate>
+    </xbrli:period>
+  </xbrli:context>
+  <xbrli:context id="CFY2026eTQA_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember">
+    <xbrli:entity>
+      <xbrli:identifier scheme="http://dart.fss.or.kr/ifrs/CIK">00833064</xbrli:identifier>
+      <xbrli:segment>
+        <xbrldi:explicitMember dimension="ifrs-full:ConsolidatedAndSeparateFinancialStatementsAxis">ifrs-full:ConsolidatedMember</xbrldi:explicitMember>
+      </xbrli:segment>
+    </xbrli:entity>
+    <xbrli:period>
+      <xbrli:instant>2026-09-30</xbrli:instant>
+    </xbrli:period>
+  </xbrli:context>
+  <xbrli:context id="CFY2026eTQA_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_SeparateMember">
+    <xbrli:entity>
+      <xbrli:identifier scheme="http://dart.fss.or.kr/ifrs/CIK">00833064</xbrli:identifier>
+      <xbrli:segment>
+        <xbrldi:explicitMember dimension="ifrs-full:ConsolidatedAndSeparateFinancialStatementsAxis">ifrs-full:SeparateMember</xbrldi:explicitMember>
+      </xbrli:segment>
+    </xbrli:entity>
+    <xbrli:period>
+      <xbrli:instant>2026-09-30</xbrli:instant>
+    </xbrli:period>
+  </xbrli:context>
+  <xbrli:context id="PFY2025dTQA_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember">
+    <xbrli:entity>
+      <xbrli:identifier scheme="http://dart.fss.or.kr/ifrs/CIK">00833064</xbrli:identifier>
+      <xbrli:segment>
+        <xbrldi:explicitMember dimension="ifrs-full:ConsolidatedAndSeparateFinancialStatementsAxis">ifrs-full:ConsolidatedMember</xbrldi:explicitMember>
+      </xbrli:segment>
+    </xbrli:entity>
+    <xbrli:period>
+      <xbrli:startDate>2025-01-01</xbrli:startDate>
+      <xbrli:endDate>2025-09-30</xbrli:endDate>
+    </xbrli:period>
+  </xbrli:context>
+  <xbrli:context id="PFY2025dTQA_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_SeparateMember">
+    <xbrli:entity>
+      <xbrli:identifier scheme="http://dart.fss.or.kr/ifrs/CIK">00833064</xbrli:identifier>
+      <xbrli:segment>
+        <xbrldi:explicitMember dimension="ifrs-full:ConsolidatedAndSeparateFinancialStatementsAxis">ifrs-full:SeparateMember</xbrldi:explicitMember>
+      </xbrli:segment>
+    </xbrli:entity>
+    <xbrli:period>
+      <xbrli:startDate>2025-01-01</xbrli:startDate>
+      <xbrli:endDate>2025-09-30</xbrli:endDate>
+    </xbrli:period>
+  </xbrli:context>
+  <xbrli:context id="PFY2025dTQQ_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember">
+    <xbrli:entity>
+      <xbrli:identifier scheme="http://dart.fss.or.kr/ifrs/CIK">00833064</xbrli:identifier>
+      <xbrli:segment>
+        <xbrldi:explicitMember dimension="ifrs-full:ConsolidatedAndSeparateFinancialStatementsAxis">ifrs-full:ConsolidatedMember</xbrldi:explicitMember>
+      </xbrli:segment>
+    </xbrli:entity>
+    <xbrli:period>
+      <xbrli:startDate>2025-07-01</xbrli:startDate>
+      <xbrli:endDate>2025-09-30</xbrli:endDate>
+    </xbrli:period>
+  </xbrli:context>
+  <xbrli:context id="PFY2025dTQQ_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_SeparateMember">
+    <xbrli:entity>
+      <xbrli:identifier scheme="http://dart.fss.or.kr/ifrs/CIK">00833064</xbrli:identifier>
+      <xbrli:segment>
+        <xbrldi:explicitMember dimension="ifrs-full:ConsolidatedAndSeparateFinancialStatementsAxis">ifrs-full:SeparateMember</xbrldi:explicitMember>
+      </xbrli:segment>
+    </xbrli:entity>
+    <xbrli:period>
+      <xbrli:startDate>2025-07-01</xbrli:startDate>
+      <xbrli:endDate>2025-09-30</xbrli:endDate>
+    </xbrli:period>
+  </xbrli:context>
+  <xbrli:context id="PFY2025eTQA_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember">
+    <xbrli:entity>
+      <xbrli:identifier scheme="http://dart.fss.or.kr/ifrs/CIK">00833064</xbrli:identifier>
+      <xbrli:segment>
+        <xbrldi:explicitMember dimension="ifrs-full:ConsolidatedAndSeparateFinancialStatementsAxis">ifrs-full:ConsolidatedMember</xbrldi:explicitMember>
+      </xbrli:segment>
+    </xbrli:entity>
+    <xbrli:period>
+      <xbrli:instant>2025-09-30</xbrli:instant>
+    </xbrli:period>
+  </xbrli:context>
+  <xbrli:context id="PFY2025eTQA_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_SeparateMember">
+    <xbrli:entity>
+      <xbrli:identifier scheme="http://dart.fss.or.kr/ifrs/CIK">00833064</xbrli:identifier>
+      <xbrli:segment>
+        <xbrldi:explicitMember dimension="ifrs-full:ConsolidatedAndSeparateFinancialStatementsAxis">ifrs-full:SeparateMember</xbrldi:explicitMember>
+      </xbrli:segment>
+    </xbrli:entity>
+    <xbrli:period>
+      <xbrli:instant>2025-09-30</xbrli:instant>
+    </xbrli:period>
+  </xbrli:context>
+  <xbrli:context id="PFY2025eTQ_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember">
+    <xbrli:entity>
+      <xbrli:identifier scheme="http://dart.fss.or.kr/ifrs/CIK">00833064</xbrli:identifier>
+      <xbrli:segment>
+        <xbrldi:explicitMember dimension="ifrs-full:ConsolidatedAndSeparateFinancialStatementsAxis">ifrs-full:ConsolidatedMember</xbrldi:explicitMember>
+      </xbrli:segment>
+    </xbrli:entity>
+    <xbrli:period>
+      <xbrli:instant>2025-12-31</xbrli:instant>
+    </xbrli:period>
+  </xbrli:context>
+  <xbrli:context id="PFY2025eTQ_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_SeparateMember">
+    <xbrli:entity>
+      <xbrli:identifier scheme="http://dart.fss.or.kr/ifrs/CIK">00833064</xbrli:identifier>
+      <xbrli:segment>
+        <xbrldi:explicitMember dimension="ifrs-full:ConsolidatedAndSeparateFinancialStatementsAxis">ifrs-full:SeparateMember</xbrldi:explicitMember>
+      </xbrli:segment>
+    </xbrli:entity>
+    <xbrli:period>
+      <xbrli:instant>2025-12-31</xbrli:instant>
+    </xbrli:period>
+  </xbrli:context>
+  <dart:OperatingIncomeLoss contextRef="CFY2026dTQA_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember" unitRef="KRW" decimals="0">9752045037</dart:OperatingIncomeLoss>
+  <dart:OperatingIncomeLoss contextRef="CFY2026dTQA_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_SeparateMember" unitRef="KRW" decimals="0">9785469135</dart:OperatingIncomeLoss>
+  <dart:OperatingIncomeLoss contextRef="CFY2026dTQQ_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember" unitRef="KRW" decimals="0">-4475659852</dart:OperatingIncomeLoss>
+  <dart:OperatingIncomeLoss contextRef="CFY2026dTQQ_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_SeparateMember" unitRef="KRW" decimals="0">-4477181570</dart:OperatingIncomeLoss>
+  <dart:OperatingIncomeLoss contextRef="PFY2025dTQA_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember" unitRef="KRW" decimals="0">21647441113</dart:OperatingIncomeLoss>
+  <dart:OperatingIncomeLoss contextRef="PFY2025dTQA_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_SeparateMember" unitRef="KRW" decimals="0">21886197610</dart:OperatingIncomeLoss>
+  <dart:OperatingIncomeLoss contextRef="PFY2025dTQQ_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember" unitRef="KRW" decimals="0">7029635636</dart:OperatingIncomeLoss>
+  <dart:OperatingIncomeLoss contextRef="PFY2025dTQQ_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_SeparateMember" unitRef="KRW" decimals="0">7050574336</dart:OperatingIncomeLoss>
+  <ifrs-full:Assets contextRef="CFY2026eTQA_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember" unitRef="KRW" decimals="0">214450591202</ifrs-full:Assets>
+  <ifrs-full:Assets contextRef="CFY2026eTQA_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_SeparateMember" unitRef="KRW" decimals="0">213429452180</ifrs-full:Assets>
+  <ifrs-full:Assets contextRef="PFY2025eTQA_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember" unitRef="KRW" decimals="0">89613615000</ifrs-full:Assets>
+  <ifrs-full:Assets contextRef="PFY2025eTQA_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_SeparateMember" unitRef="KRW" decimals="0">89589163000</ifrs-full:Assets>
+  <ifrs-full:Assets contextRef="PFY2025eTQ_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember" unitRef="KRW" decimals="0">241385473368</ifrs-full:Assets>
+  <ifrs-full:Assets contextRef="PFY2025eTQ_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_SeparateMember" unitRef="KRW" decimals="0">240322424216</ifrs-full:Assets>
+  <ifrs-full:CostOfSales contextRef="CFY2026dTQA_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember" unitRef="KRW" decimals="0">95549923047</ifrs-full:CostOfSales>
+  <ifrs-full:CostOfSales contextRef="CFY2026dTQA_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_SeparateMember" unitRef="KRW" decimals="0">96158829720</ifrs-full:CostOfSales>
+  <ifrs-full:CostOfSales contextRef="CFY2026dTQQ_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember" unitRef="KRW" decimals="0">35932566739</ifrs-full:CostOfSales>
+  <ifrs-full:CostOfSales contextRef="CFY2026dTQQ_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_SeparateMember" unitRef="KRW" decimals="0">36196755851</ifrs-full:CostOfSales>
+  <ifrs-full:CostOfSales contextRef="PFY2025dTQA_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember" unitRef="KRW" decimals="0">139076441584</ifrs-full:CostOfSales>
+  <ifrs-full:CostOfSales contextRef="PFY2025dTQA_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_SeparateMember" unitRef="KRW" decimals="0">139716210086</ifrs-full:CostOfSales>
+  <ifrs-full:CostOfSales contextRef="PFY2025dTQQ_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember" unitRef="KRW" decimals="0">76520413292</ifrs-full:CostOfSales>
+  <ifrs-full:CostOfSales contextRef="PFY2025dTQQ_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_SeparateMember" unitRef="KRW" decimals="0">77164592658</ifrs-full:CostOfSales>
+  <ifrs-full:Equity contextRef="CFY2026eTQA_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember" unitRef="KRW" decimals="0">107267443089</ifrs-full:Equity>
+  <ifrs-full:Equity contextRef="CFY2026eTQA_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_SeparateMember" unitRef="KRW" decimals="0">106255611565</ifrs-full:Equity>
+  <ifrs-full:Equity contextRef="PFY2025eTQA_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember" unitRef="KRW" decimals="0">99832413448</ifrs-full:Equity>
+  <ifrs-full:Equity contextRef="PFY2025eTQA_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_SeparateMember" unitRef="KRW" decimals="0">98744933724</ifrs-full:Equity>
+  <ifrs-full:Equity contextRef="PFY2025eTQ_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember" unitRef="KRW" decimals="0">101975636869</ifrs-full:Equity>
+  <ifrs-full:Equity contextRef="PFY2025eTQ_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_SeparateMember" unitRef="KRW" decimals="0">100876479607</ifrs-full:Equity>
+  <ifrs-full:GrossProfit contextRef="CFY2026dTQA_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember" unitRef="KRW" decimals="0">23375328653</ifrs-full:GrossProfit>
+  <ifrs-full:GrossProfit contextRef="CFY2026dTQA_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_SeparateMember" unitRef="KRW" decimals="0">22766421980</ifrs-full:GrossProfit>
+  <ifrs-full:GrossProfit contextRef="CFY2026dTQQ_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember" unitRef="KRW" decimals="0">-15395933</ifrs-full:GrossProfit>
+  <ifrs-full:GrossProfit contextRef="CFY2026dTQQ_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_SeparateMember" unitRef="KRW" decimals="0">-279585045</ifrs-full:GrossProfit>
+  <ifrs-full:GrossProfit contextRef="PFY2025dTQA_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember" unitRef="KRW" decimals="0">31744039555</ifrs-full:GrossProfit>
+  <ifrs-full:GrossProfit contextRef="PFY2025dTQA_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_SeparateMember" unitRef="KRW" decimals="0">31484418796</ifrs-full:GrossProfit>
+  <ifrs-full:GrossProfit contextRef="PFY2025dTQQ_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember" unitRef="KRW" decimals="0">11488303179</ifrs-full:GrossProfit>
+  <ifrs-full:GrossProfit contextRef="PFY2025dTQQ_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_SeparateMember" unitRef="KRW" decimals="0">11294106128</ifrs-full:GrossProfit>
+  <ifrs-full:Liabilities contextRef="CFY2026eTQA_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember" unitRef="KRW" decimals="0">107183148113</ifrs-full:Liabilities>
+  <ifrs-full:Liabilities contextRef="CFY2026eTQA_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_SeparateMember" unitRef="KRW" decimals="0">107173840615</ifrs-full:Liabilities>
+  <ifrs-full:Liabilities contextRef="PFY2025eTQ_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember" unitRef="KRW" decimals="0">139409836499</ifrs-full:Liabilities>
+  <ifrs-full:Liabilities contextRef="PFY2025eTQ_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_SeparateMember" unitRef="KRW" decimals="0">139445944609</ifrs-full:Liabilities>
+  <ifrs-full:ProfitLoss contextRef="CFY2026dTQA_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember" unitRef="KRW" decimals="0">5780540132</ifrs-full:ProfitLoss>
+  <ifrs-full:ProfitLoss contextRef="CFY2026dTQA_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_SeparateMember" unitRef="KRW" decimals="0">5818397062</ifrs-full:ProfitLoss>
+  <ifrs-full:ProfitLoss contextRef="CFY2026dTQQ_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember" unitRef="KRW" decimals="0">-9623282543</ifrs-full:ProfitLoss>
+  <ifrs-full:ProfitLoss contextRef="CFY2026dTQQ_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_SeparateMember" unitRef="KRW" decimals="0">-9624275694</ifrs-full:ProfitLoss>
+  <ifrs-full:ProfitLoss contextRef="PFY2025dTQA_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember" unitRef="KRW" decimals="0">17321881680</ifrs-full:ProfitLoss>
+  <ifrs-full:ProfitLoss contextRef="PFY2025dTQA_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_SeparateMember" unitRef="KRW" decimals="0">17548852749</ifrs-full:ProfitLoss>
+  <ifrs-full:ProfitLoss contextRef="PFY2025dTQQ_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember" unitRef="KRW" decimals="0">7181547941</ifrs-full:ProfitLoss>
+  <ifrs-full:ProfitLoss contextRef="PFY2025dTQQ_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_SeparateMember" unitRef="KRW" decimals="0">7154017915</ifrs-full:ProfitLoss>
+  <ifrs-full:Revenue contextRef="CFY2026dTQA_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember" unitRef="KRW" decimals="0">118925251700</ifrs-full:Revenue>
+  <ifrs-full:Revenue contextRef="CFY2026dTQA_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_SeparateMember" unitRef="KRW" decimals="0">118925251700</ifrs-full:Revenue>
+  <ifrs-full:Revenue contextRef="CFY2026dTQQ_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember" unitRef="KRW" decimals="0">35917170806</ifrs-full:Revenue>
+  <ifrs-full:Revenue contextRef="CFY2026dTQQ_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_SeparateMember" unitRef="KRW" decimals="0">35917170806</ifrs-full:Revenue>
+  <ifrs-full:Revenue contextRef="PFY2025dTQA_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember" unitRef="KRW" decimals="0">170820481139</ifrs-full:Revenue>
+  <ifrs-full:Revenue contextRef="PFY2025dTQA_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_SeparateMember" unitRef="KRW" decimals="0">171200628882</ifrs-full:Revenue>
+  <ifrs-full:Revenue contextRef="PFY2025dTQQ_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember" unitRef="KRW" decimals="0">88008716471</ifrs-full:Revenue>
+  <ifrs-full:Revenue contextRef="PFY2025dTQQ_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_SeparateMember" unitRef="KRW" decimals="0">88458698786</ifrs-full:Revenue>
+  <ifrs-full:SellingGeneralAndAdministrativeExpense contextRef="CFY2026dTQA_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember" unitRef="KRW" decimals="0">13623283616</ifrs-full:SellingGeneralAndAdministrativeExpense>
+  <ifrs-full:SellingGeneralAndAdministrativeExpense contextRef="CFY2026dTQA_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_SeparateMember" unitRef="KRW" decimals="0">12980952845</ifrs-full:SellingGeneralAndAdministrativeExpense>
+  <ifrs-full:SellingGeneralAndAdministrativeExpense contextRef="CFY2026dTQQ_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember" unitRef="KRW" decimals="0">4460263919</ifrs-full:SellingGeneralAndAdministrativeExpense>
+  <ifrs-full:SellingGeneralAndAdministrativeExpense contextRef="CFY2026dTQQ_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_SeparateMember" unitRef="KRW" decimals="0">4197596525</ifrs-full:SellingGeneralAndAdministrativeExpense>
+  <ifrs-full:SellingGeneralAndAdministrativeExpense contextRef="PFY2025dTQA_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember" unitRef="KRW" decimals="0">10096598442</ifrs-full:SellingGeneralAndAdministrativeExpense>
+  <ifrs-full:SellingGeneralAndAdministrativeExpense contextRef="PFY2025dTQA_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_SeparateMember" unitRef="KRW" decimals="0">9598221186</ifrs-full:SellingGeneralAndAdministrativeExpense>
+  <ifrs-full:SellingGeneralAndAdministrativeExpense contextRef="PFY2025dTQQ_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember" unitRef="KRW" decimals="0">4458667543</ifrs-full:SellingGeneralAndAdministrativeExpense>
+  <ifrs-full:SellingGeneralAndAdministrativeExpense contextRef="PFY2025dTQQ_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_SeparateMember" unitRef="KRW" decimals="0">4243531792</ifrs-full:SellingGeneralAndAdministrativeExpense>
+  </xbrli:xbrl>
