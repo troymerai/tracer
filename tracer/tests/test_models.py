@@ -1,0 +1,140 @@
+"""모델 고르기. 로컬 서버는 이 PC에 띄운 가짜 서버로 시험한다."""
+
+import json
+import socket
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+import pytest
+
+from tracer.config import ConfigError
+from tracer.llm import models
+from tracer.llm.client import LLMClient, LLMUnavailable, Reply
+from tracer.llm.models import CHOICES, choose, connect
+from tracer.llm.schemas import Judgement
+
+SETTINGS = (
+    "LLM_MODEL", "OPENAI_API_KEY", "OPENAI_BASE_URL", "LLM_EFFORT",
+    "LOCAL_LLM_URL", "LOCAL_LLM_MODEL",
+)
+ANSWER = {"label": "불충분", "evidence": [], "reason": "이유"}
+
+
+@pytest.fixture(autouse=True)
+def settings(monkeypatch, tmp_path):
+    """이 PC의 .env와 환경 변수가 시험에 섞이지 않게 한다."""
+    values = {}
+    for name in SETTINGS:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(models, "read_setting", lambda name, default="": values.get(name) or default)
+    return values
+
+
+@pytest.fixture
+def server(settings):
+    requests = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def _send(self, body):
+            data = json.dumps(body).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self):
+            requests.append((self.path, self.headers["Authorization"], None))
+            model = {"id": "Qwen/Qwen3.5-9B", "object": "model", "created": 0, "owned_by": "x"}
+            self._send({"object": "list", "data": [model]})
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            requests.append((self.path, self.headers["Authorization"], body))
+            message = {"role": "assistant", "content": json.dumps(ANSWER, ensure_ascii=False)}
+            self._send({
+                "id": "1", "object": "chat.completion", "created": 0, "model": body["model"],
+                "choices": [{"index": 0, "finish_reason": "stop", "message": message}],
+                "usage": {"prompt_tokens": 7, "completion_tokens": 3, "total_tokens": 10},
+            })
+
+        def log_message(self, *args):
+            pass
+
+    httpd = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    settings["LOCAL_LLM_URL"] = f"http://127.0.0.1:{httpd.server_port}/v1"
+    yield requests
+    httpd.shutdown()
+    httpd.server_close()
+
+
+def test_choice_comes_from_option_then_setting_then_default(settings):
+    assert choose().name == "gpt-6-luna"
+    settings["LLM_MODEL"] = "Qwen3.5-9B"
+    assert choose().name == "qwen3.5-9b"
+    assert choose("gpt-6-luna").name == "gpt-6-luna"
+    with pytest.raises(ConfigError, match="gpt-6-luna, qwen3.5-9b"):
+        choose("gpt-9")
+
+
+def test_local_model_answers_and_never_sees_openai_key(settings, server):
+    settings["OPENAI_API_KEY"] = "sk-secret"
+    backend = connect(CHOICES["qwen3.5-9b"])
+    client = LLMClient(backend)
+    assert client.ask("judge_v1", "질문", Judgement).label == "불충분"
+    assert client.usage.input_tokens == 7
+    path, _, body = server[-1]
+    assert path == "/v1/chat/completions"
+    assert body["model"] == "Qwen/Qwen3.5-9B"
+    assert body["chat_template_kwargs"] == {"enable_thinking": False}
+    assert body["response_format"]["json_schema"]["strict"] is True
+    assert not any("sk-secret" in auth for _, auth, _ in server)
+
+
+def test_local_server_off_is_an_error_not_a_switch(settings):
+    with socket.socket() as free:
+        free.bind(("127.0.0.1", 0))
+        port = free.getsockname()[1]
+    settings["OPENAI_API_KEY"] = "sk-secret"
+    settings["LOCAL_LLM_URL"] = f"http://127.0.0.1:{port}/v1"
+    with pytest.raises(LLMUnavailable, match="연결할 수 없습니다"):
+        connect(CHOICES["qwen3.5-9b"])
+
+
+def test_local_server_with_another_model(settings, server):
+    settings["LOCAL_LLM_MODEL"] = "other"
+    with pytest.raises(LLMUnavailable, match="있는 모델: Qwen/Qwen3.5-9B"):
+        connect(CHOICES["qwen3.5-9b"])
+
+
+def test_local_address_must_be_this_pc(settings):
+    settings["LOCAL_LLM_URL"] = "https://example.com/v1"
+    with pytest.raises(ConfigError, match="localhost"):
+        connect(CHOICES["qwen3.5-9b"])
+
+
+def test_openai_needs_key_and_uses_fixed_address(settings, monkeypatch):
+    with pytest.raises(ConfigError, match="OPENAI_API_KEY"):
+        connect(CHOICES["gpt-6-luna"])
+    monkeypatch.setenv("OPENAI_BASE_URL", "http://localhost:1/v1")
+    settings["OPENAI_API_KEY"] = "sk-secret"
+    backend = connect(CHOICES["gpt-6-luna"])
+    assert str(backend._client.base_url) == "https://api.openai.com/v1/"
+
+
+def test_saved_answers_are_separate_for_each_model(tmp_path):
+    class Fake:
+        def __init__(self, model):
+            self.model = model
+            self.calls = 0
+
+        def complete(self, *args):
+            self.calls += 1
+            return Reply(json.dumps(ANSWER))
+
+    first, second = Fake("gpt-6-luna"), Fake("Qwen/Qwen3.5-9B")
+    for backend in (first, second, first):
+        LLMClient(backend, cache_dir=tmp_path).ask("judge_v1", "질문", Judgement)
+    assert (first.calls, second.calls) == (1, 1)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["Qwen_Qwen3.5-9B", "gpt-6-luna"]

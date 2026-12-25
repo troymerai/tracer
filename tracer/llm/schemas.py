@@ -1,0 +1,35 @@
+"""모델이 돌려줄 답의 모양."""
+
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict
+
+Item = Literal[
+    "매출액", "매출원가", "매출총이익", "판매비와관리비", "영업이익", "당기순이익",
+    "자산총계", "부채총계", "자본총계", "영업이익률", "순이익률", "부채비율",
+]
+
+
+class Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class Claim(Strict):
+    quote: str  # 문장에서 그대로 옮긴 부분
+    kind: Literal["재무수치", "사실", "의견"]
+    item: Item | None
+    metric: Literal["금액", "증가율", "비율", "손익 전환"] | None
+    value: str | None  # 문장에 적힌 숫자와 단위
+    compared_with: Literal["전년 동기", "그 밖"] | None
+    period: str | None  # 2026Q3, 2026Q3누적, 2025
+    basis: Literal["연결", "별도"] | None
+
+
+class ClaimList(Strict):
+    claims: list[Claim]
+
+
+class Judgement(Strict):
+    label: Literal["지지", "모순", "불충분"]
+    evidence: list[str]  # E1, E2
+    reason: str
