@@ -1,0 +1,219 @@
+"""작성일 기준으로 수치를 찾고 비율을 계산한다.
+
+금액은 정수, 비율은 Decimal로 다룬다. 기간이나 연결 기준이 다른 값끼리는
+계산하지 않는다.
+"""
+
+import re
+from dataclasses import dataclass
+from decimal import Decimal
+
+from tracer.dart_core.versions import Filing, period_group_id, select_filing
+from tracer.facts.accounts import ACCOUNTS
+from tracer.facts.model import Fact
+from tracer.store.repo import Repo
+
+
+class BasisMismatch(ValueError):
+    """기간이나 연결 기준이 다른 값을 함께 계산하려 했다."""
+
+
+class NotFound(LookupError):
+    pass
+
+
+RATIOS = {
+    "영업이익률": ("operating_income", "revenue"),
+    "순이익률": ("net_income", "revenue"),
+    "부채비율": ("liabilities", "equity"),
+}
+
+
+@dataclass(frozen=True)
+class Period:
+    year: int
+    quarter: int
+    cumulative: bool
+
+    @property
+    def end_date(self) -> str:
+        return f"{self.year}-{('03-31', '06-30', '09-30', '12-31')[self.quarter - 1]}"
+
+    @property
+    def period_type(self) -> str:
+        return "누적" if self.cumulative else "3개월"
+
+    def __str__(self) -> str:
+        if self.quarter == 4 and self.cumulative:
+            return f"{self.year}년"
+        return f"{self.year}년 {self.quarter}분기{' 누적' if self.cumulative else ''}"
+
+
+def parse_period(text: str) -> Period:
+    """'2026Q3', '2026년 3분기 누적', '2026년 상반기', '2025년'을 읽는다."""
+    compact = re.sub(r"\s", "", text).upper()
+    match = re.match(r"^(20\d{2})(?:년도?|\.)?(.*)$", compact)
+    if not match:
+        raise ValueError(f"기간을 읽을 수 없습니다: {text}")
+    year, rest = int(match.group(1)), match.group(2)
+    cumulative = rest.endswith("누적")
+    rest = rest.removesuffix("누적")
+    if rest in ("", "연간"):
+        return Period(year, 4, True)
+    if rest in ("상반기", "반기"):
+        return Period(year, 2, True)
+    quarter = re.match(r"^(?:Q([1-4])|([1-4])Q|([1-4])분기)$", rest)
+    if not quarter:
+        raise ValueError(f"기간을 읽을 수 없습니다: {text}")
+    return Period(year, int(next(g for g in quarter.groups() if g)), cumulative)
+
+
+@dataclass(frozen=True)
+class Answer:
+    name: str
+    period: Period
+    fs_div: str
+    value: int | Decimal | None  # 계산하지 않을 때 None
+    unit: str  # 원, %
+    formula: str
+    facts: tuple[Fact, ...]
+    status: str = ""  # 흑자 전환처럼 숫자 대신 쓰는 말
+    notes: tuple[str, ...] = ()
+
+    @property
+    def display(self) -> str:
+        parts = []
+        if self.value is not None:
+            parts.append(f"{self.value:,.2f}%" if self.unit == "%" else f"{self.value:,}원")
+        if self.status:
+            parts.append(self.status)
+        return ", ".join(parts)
+
+
+class Calculator:
+    def __init__(self, repo: Repo, corp_code: str, as_of: str):
+        self.repo = repo
+        self.corp_code = corp_code
+        self.as_of = as_of  # YYYYMMDD
+
+    def filing(self, period: Period) -> tuple[Filing, tuple[str, ...]]:
+        """그 기간을 다룬 보고서 중 작성일 기준 최신본과, 이후 정정 안내."""
+        group = period_group_id(self.corp_code, period.year, period.quarter * 3)
+        selection = select_filing(self.repo.group_filings(group), self.as_of)
+        if not selection.filing:
+            raise NotFound(f"{period} 보고서가 작성일까지 없습니다.")
+        notes = tuple(
+            f"작성일 뒤 {f.rcept_date}에 정정본이 나왔습니다 ({f.rcept_no})"
+            for f in selection.later
+        )
+        return selection.filing, notes
+
+    def amount(self, code: str, period: Period, fs_div: str = "CFS") -> Answer:
+        account = ACCOUNTS[code]
+        if not account.is_balance and period.quarter == 4 and not period.cumulative:
+            return self._fourth_quarter(code, period, fs_div)
+        filing, notes = self.filing(period)
+        period_type = "기준일" if account.is_balance else period.period_type
+        fact = self.repo.fact(filing.rcept_no, code, fs_div, period_type, period.end_date)
+        if not fact:
+            raise NotFound(f"{filing.rcept_no}에 {period} {account.name} 값이 없습니다.")
+        formula = f"{account.name} {fact.value:,}원"
+        return Answer(account.name, period, fs_div, fact.value, "원", formula, (fact,), notes=notes)
+
+    def _fourth_quarter(self, code: str, period: Period, fs_div: str) -> Answer:
+        """4분기 보고서는 따로 없으므로 연간에서 3분기 누적을 뺀다."""
+        year = self.amount(code, Period(period.year, 4, True), fs_div)
+        nine = self.amount(code, Period(period.year, 3, True), fs_div)
+        value = year.value - nine.value
+        name = ACCOUNTS[code].name
+        formula = f"연간 {year.value:,} - 3분기 누적 {nine.value:,} = {value:,}원"
+        return Answer(
+            name, period, fs_div, value, "원", formula,
+            year.facts + nine.facts, notes=_merge(year.notes, nine.notes),
+        )
+
+    def ratio(self, name: str, period: Period, fs_div: str = "CFS") -> Answer:
+        top_code, bottom_code = RATIOS[name]
+        top = self.amount(top_code, period, fs_div)
+        bottom = self.amount(bottom_code, period, fs_div)
+        return divide(name, top, bottom)
+
+    def year_before(self, code: str, period: Period, fs_div: str = "CFS") -> Answer:
+        """이번 보고서에 비교용으로 실린 전년 값. 없으면 전년 보고서에서 찾는다."""
+        before_period = Period(period.year - 1, period.quarter, period.cumulative)
+        now = self.amount(code, period, fs_div)
+        printed = self._printed_before(code, now, before_period)
+        return printed or self.amount(code, before_period, fs_div)
+
+    def _printed_before(self, code: str, now: Answer, before_period: Period) -> Answer | None:
+        if len(now.facts) != 1:
+            return None
+        fact = now.facts[0]
+        printed = self.repo.fact(
+            fact.rcept_no, code, now.fs_div, fact.period_type, before_period.end_date
+        )
+        if not printed:
+            return None
+        formula = f"{now.name} {printed.value:,}원"
+        return Answer(
+            now.name, before_period, now.fs_div, printed.value, "원", formula, (printed,)
+        )
+
+    def growth(self, code: str, period: Period, fs_div: str = "CFS") -> Answer:
+        """전년 같은 기간과 비교한다. 전년 값은 이번 보고서에 실린 비교 수치를 먼저 쓴다."""
+        now = self.amount(code, period, fs_div)
+        before_period = Period(period.year - 1, period.quarter, period.cumulative)
+        notes = now.notes
+        before = self._printed_before(code, now, before_period)
+        try:
+            original = self.amount(code, before_period, fs_div)
+        except NotFound:
+            original = None
+        if before is None:
+            if original is None:
+                raise NotFound(f"{before_period} {now.name} 값이 없습니다.")
+            before = original
+        elif original and original.value != before.value:
+            notes += (
+                f"전년 값이 이번 보고서에는 {before.value:,}원, "
+                f"전년 보고서에는 {original.value:,}원으로 다릅니다",
+            )
+        return growth(now, before, notes)
+
+
+def divide(name: str, top: Answer, bottom: Answer) -> Answer:
+    if (top.period, top.fs_div) != (bottom.period, bottom.fs_div):
+        raise BasisMismatch(f"{name}: 기간이나 연결 기준이 다릅니다.")
+    facts = top.facts + bottom.facts
+    notes = _merge(top.notes, bottom.notes)
+    formula = f"{top.name} {top.value:,} / {bottom.name} {bottom.value:,}"
+    if bottom.value <= 0:
+        status = f"{bottom.name}이 0 이하라 계산하지 않음"
+        return Answer(name, top.period, top.fs_div, None, "%", formula, facts, status, notes)
+    value = Decimal(top.value) * 100 / Decimal(bottom.value)
+    return Answer(name, top.period, top.fs_div, value, "%", formula, facts, notes=notes)
+
+
+def growth(now: Answer, before: Answer, notes: tuple[str, ...] = ()) -> Answer:
+    same_length = (now.period.quarter, now.period.cumulative) == (
+        before.period.quarter,
+        before.period.cumulative,
+    )
+    if not same_length or now.fs_div != before.fs_div:
+        raise BasisMismatch("증가율: 기간 길이나 연결 기준이 다릅니다.")
+    name = f"{now.name} 증가율"
+    facts = now.facts + before.facts
+    formula = f"({now.value:,} - {before.value:,}) / {before.value:,}"
+    status, value = "", None
+    if before.value == 0:
+        status = "전년 값이 0이라 계산하지 않음"
+    elif before.value < 0:
+        status = "흑자 전환" if now.value > 0 else "적자 지속"
+    else:
+        value = Decimal(now.value - before.value) * 100 / Decimal(before.value)
+        status = "적자 전환" if now.value < 0 else ""
+    return Answer(name, now.period, now.fs_div, value, "%", formula, facts, status, notes)
+
+
+def _merge(*groups: tuple[str, ...]) -> tuple[str, ...]:
+    return tuple(dict.fromkeys(note for group in groups for note in group))
