@@ -1,0 +1,206 @@
+"""SQLite 읽기와 쓰기."""
+
+import json
+import sqlite3
+from datetime import datetime
+from pathlib import Path
+
+from tracer.dart_core.parser import ParsedDocument
+from tracer.dart_core.versions import Filing, group_id, parse_report_name
+from tracer.facts.model import Fact
+
+SCHEMA = Path(__file__).with_name("schema.sql")
+
+
+class Repo:
+    def __init__(self, path: Path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.db = sqlite3.connect(path)
+        self.db.executescript(SCHEMA.read_text(encoding="utf-8"))
+
+    def close(self) -> None:
+        self.db.close()
+
+    def log_call(self, endpoint: str, params: dict, status: str, size: int) -> None:
+        with self.db:
+            self.db.execute(
+                "INSERT INTO api_call (called_at, endpoint, params, status, bytes)"
+                " VALUES (?, ?, ?, ?, ?)",
+                (
+                    datetime.now().astimezone().isoformat(timespec="seconds"),
+                    endpoint,
+                    json.dumps(params, ensure_ascii=False),
+                    status,
+                    size,
+                ),
+            )
+
+    def save_filings(self, items: list[dict]) -> None:
+        """공시 목록 항목을 저장하고, 묶음마다 정정 순서를 다시 매긴다."""
+        rows = []
+        for item in items:
+            name = parse_report_name(item["report_nm"])
+            rows.append(
+                (
+                    item["rcept_no"],
+                    item["corp_code"],
+                    item["stock_code"],
+                    item["report_nm"].strip(),
+                    item["category"],
+                    name.kind,
+                    item["rcept_dt"],
+                    name.period,
+                    group_id(item["corp_code"], name),
+                    int("철" in item.get("rm", "")),
+                )
+            )
+        with self.db:
+            self.db.executemany(
+                "INSERT INTO filing (rcept_no, corp_code, stock_code, report_name, category,"
+                " kind, rcept_date, period, group_id, withdrawn)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                " ON CONFLICT (rcept_no) DO UPDATE SET"
+                " report_name = excluded.report_name, kind = excluded.kind,"
+                " period = excluded.period,"
+                " group_id = COALESCE(excluded.group_id, filing.group_id),"
+                " withdrawn = excluded.withdrawn",
+                rows,
+            )
+            self._number_corrections()
+
+    def clear_ambiguous_groups(self, stock_code: str) -> None:
+        """같은 날 같은 이름으로 낸 별개의 주요사항보고서는 묶지 않는다."""
+        with self.db:
+            self.db.execute(
+                "UPDATE filing SET group_id = NULL, correction_order = NULL"
+                " WHERE stock_code = ? AND kind IS NULL AND group_id IN ("
+                "  SELECT group_id FROM filing WHERE report_name NOT LIKE '[%'"
+                "  GROUP BY group_id HAVING COUNT(*) > 1)",
+                (stock_code,),
+            )
+
+    def _number_corrections(self) -> None:
+        self.db.execute(
+            "UPDATE filing SET correction_order = ("
+            " SELECT COUNT(*) FROM filing AS earlier"
+            " WHERE earlier.group_id = filing.group_id"
+            " AND earlier.rcept_no < filing.rcept_no)"
+            " WHERE group_id IS NOT NULL"
+        )
+
+    def company_filings(self, stock_code: str) -> list[tuple[str, str | None, str, str, str]]:
+        """(접수번호, 정기보고서 종류, 보고서명, 접수일, 이미 나눈 버전) 목록."""
+        return self.db.execute(
+            "SELECT f.rcept_no, f.kind, f.report_name, f.rcept_date,"
+            " COALESCE(p.parser_version, '')"
+            " FROM filing AS f LEFT JOIN parse_run AS p USING (rcept_no)"
+            " WHERE f.stock_code = ? ORDER BY f.rcept_no",
+            (stock_code,),
+        ).fetchall()
+
+    def corp_code(self, stock_code: str) -> str | None:
+        row = self.db.execute(
+            "SELECT corp_code FROM filing WHERE stock_code = ? LIMIT 1", (stock_code,)
+        ).fetchone()
+        return row[0] if row else None
+
+    def save_parsed(
+        self,
+        rcept_no: str,
+        version: str,
+        documents: list[ParsedDocument],
+        facts: list[Fact],
+        warnings: list[str],
+    ) -> None:
+        """한 공시의 결과를 통째로 바꾼다. 중간에 멈추면 아무것도 바뀌지 않는다."""
+        spans = []
+        for doc in documents:
+            for block in doc.blocks:
+                toc = " > ".join(block.toc)
+                tail = (doc.source_hash, version)
+                spans.append(
+                    (block.span_id, rcept_no, block.kind, block.text, toc, "", "", block.unit)
+                    + tail
+                )
+                spans.extend(
+                    (c.span_id, rcept_no, "셀", c.text, toc, c.row_header, c.col_header, c.unit)
+                    + tail
+                    for c in block.cells
+                    if c.text and not c.is_header
+                )
+        with self.db:
+            self.db.execute("DELETE FROM fact WHERE rcept_no = ?", (rcept_no,))
+            self.db.execute("DELETE FROM span WHERE rcept_no = ?", (rcept_no,))
+            self.db.executemany("INSERT INTO span VALUES (?,?,?,?,?,?,?,?,?,?)", spans)
+            self.db.executemany(
+                "INSERT INTO fact (account_code, label, value, start_date, end_date,"
+                " period_type, fs_div, rcept_no, span_id, source)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?)",
+                [
+                    (f.account, f.label, f.value, f.start_date, f.end_date)
+                    + (f.period_type, f.fs_div, f.rcept_no, f.span_id, f.source)
+                    for f in facts
+                ],
+            )
+            self.db.execute(
+                "INSERT OR REPLACE INTO parse_run VALUES (?, ?, ?, ?)",
+                (
+                    rcept_no,
+                    version,
+                    datetime.now().astimezone().isoformat(timespec="seconds"),
+                    json.dumps(warnings, ensure_ascii=False),
+                ),
+            )
+
+    def group_filings(self, group: str, need_body: bool = True) -> list[Filing]:
+        rows = self.db.execute(
+            "SELECT rcept_no, report_name, rcept_date, withdrawn, EXISTS ("
+            "  SELECT 1 FROM span WHERE span.rcept_no = filing.rcept_no"
+            "  AND toc_path LIKE '%재무에 관한 사항%')"
+            " FROM filing WHERE group_id = ?",
+            (group,),
+        ).fetchall()
+        return [
+            Filing(no, name, day, bool(gone), bool(body) or not need_body)
+            for no, name, day, gone, body in rows
+        ]
+
+    def fact(
+        self, rcept_no: str, account: str, fs_div: str, period_type: str, end_date: str
+    ) -> Fact | None:
+        row = self.db.execute(
+            "SELECT account_code, label, value, start_date, end_date, period_type, fs_div,"
+            " rcept_no, span_id, source FROM fact WHERE rcept_no = ? AND account_code = ?"
+            " AND fs_div = ? AND period_type = ? AND end_date = ?",
+            (rcept_no, account, fs_div, period_type, end_date),
+        ).fetchone()
+        return Fact(*row) if row else None
+
+    def filing_groups(self, stock_code: str) -> list[list[Filing]]:
+        """정정 관계인 공시끼리 묶은 목록. 묶음을 모르는 공시는 혼자 둔다."""
+        rows = self.db.execute(
+            "SELECT DISTINCT COALESCE(group_id, '') FROM filing WHERE stock_code = ?",
+            (stock_code,),
+        ).fetchall()
+        groups = [self.group_filings(g, need_body=not g.count("주요사항")) for (g,) in rows if g]
+        alone = self.db.execute(
+            "SELECT rcept_no, report_name, rcept_date, withdrawn FROM filing"
+            " WHERE stock_code = ? AND group_id IS NULL",
+            (stock_code,),
+        ).fetchall()
+        return groups + [[Filing(no, name, day, bool(gone))] for no, name, day, gone in alone]
+
+    def blocks(self, rcept_no: str) -> list[tuple[str, str, str, str, str | None]]:
+        """본문의 문단과 표를 문서 순서대로 준다. 첨부 감사보고서는 주석과 겹쳐 뺀다."""
+        return self.db.execute(
+            "SELECT span_id, kind, text, toc_path, unit FROM span"
+            " WHERE rcept_no = ? AND kind IN ('문단', '표') AND span_id LIKE ? ORDER BY rowid",
+            (rcept_no, f"{rcept_no}#%"),
+        ).fetchall()
+
+    def set_group(self, rcept_no: str, group: str) -> None:
+        with self.db:
+            self.db.execute(
+                "UPDATE filing SET group_id = ? WHERE rcept_no = ?", (group, rcept_no)
+            )
+            self._number_corrections()
