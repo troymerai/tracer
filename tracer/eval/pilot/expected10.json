@@ -1,0 +1,16 @@
+{
+  "stock_code": "259630",
+  "as_of": "20261224",
+  "sentences": [
+    {"number": 1, "verdicts": ["공시와 일치", "공시와 일치"], "evidence": ["20261113001108"]},
+    {"number": 2, "verdicts": ["숫자가 다름"], "cause": "누적 값을 씀", "evidence": ["20261113001108"]},
+    {"number": 3, "verdicts": ["공시로 확인할 수 없음"]},
+    {"number": 4, "verdicts": ["숫자가 다름"], "cause": "전년 값을 씀", "evidence": ["20261113001108"]},
+    {"number": 5, "verdicts": ["숫자가 다름"], "cause": "별도 값을 씀", "evidence": ["20260731000751"]},
+    {"number": 6, "verdicts": ["공시와 일치"], "evidence": ["20261113001108"]},
+    {"number": 7, "verdicts": ["공시와 반대"], "evidence": ["20261113001108"]},
+    {"number": 8, "verdicts": ["공시와 반대"], "evidence": ["20260318001596"]},
+    {"number": 9, "verdicts": ["공시에 근거 없음"]},
+    {"number": 10, "verdicts": ["의견"]}
+  ]
+}
