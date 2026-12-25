@@ -11,7 +11,7 @@ from tracer.facts.compare import (
     parse_quantity,
     signed,
 )
-from tracer.tests.test_facts import DAEBO, MPLUS, repo  # noqa: F401
+from tests.test_facts import DAEBO, MPLUS, repo  # noqa: F401
 from tracer.facts.calc import Calculator
 
 

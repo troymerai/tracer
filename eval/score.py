@@ -1,6 +1,6 @@
 """시험용 초안의 결과를 정답과 비교한다.
 
-python -m tracer.eval.score           실제 모델로 10문장을 돌려 채점
+uv run python -m eval.score         실제 모델로 10문장을 돌려 채점
 """
 
 import argparse

@@ -25,7 +25,7 @@ from tracer.pipeline.verdict import (
 )
 from tracer.pipeline.verify import Verifier, check_claims
 from tracer.retrieval.search import Chunk, Searcher, split_table, split_text
-from tracer.tests.test_facts import MPLUS, repo  # noqa: F401
+from tests.test_facts import MPLUS, repo  # noqa: F401
 
 
 def chunk(span_id, text, rcept_no="20261113001108", toc="I. 회사의 개요"):
