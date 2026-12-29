@@ -111,3 +111,34 @@ def test_html_has_no_markup_from_source():
 )
 def test_parse_amount(text, unit, expected):
     assert parse_amount(text, unit) == expected
+
+
+def test_picture_in_a_table_is_reported():
+    """그림뿐인 칸은 글자가 없어 조용히 비지 않도록 기록을 남긴다."""
+    picture = "<TD><IMAGE><IMG>a.jpg</IMG></IMAGE></TD>"
+    source = (
+        "<DOCUMENT><BODY>"
+        f"<TABLE><TBODY><TR><TD>조직도</TD>{picture}</TR></TBODY></TABLE>"
+        "<TABLE><TBODY><TR><TD>매출액</TD><TD>10</TD></TR></TBODY></TABLE>"
+        "</BODY></DOCUMENT>"
+    )
+    document = parse_document("1", source.encode())
+    assert document.warnings == ["1#tbl-1: 표 안에 그림이 있어 그림 속 글자는 읽지 못함"]
+
+
+def test_doubled_quote_does_not_lose_later_tables():
+    """계룡건설산업 2024년 사업보고서에서 따옴표 하나 때문에 뒤쪽 표 186개가 빠졌던 꼴이다."""
+    table = "<TABLE><TBODY><TR><TE{}>현금의 증가</TE><TE>1</TE></TR></TBODY></TABLE>"
+    broken = table.format(' ENG=""Increase in cash" VALIGN="MIDDLE"')
+    source = (
+        f"<DOCUMENT><BODY><SECTION-1>{broken}</SECTION-1>"
+        f"<SECTION-1>{table.format(' ENG=""')}</SECTION-1></BODY></DOCUMENT>"
+    )
+    document = parse_document("1", source.encode())
+    assert [b.text for b in document.blocks] == ["현금의 증가 | 1"] * 2
+    assert document.warnings == []
+
+
+def test_lost_tables_are_counted():
+    source = "<DOCUMENT><BODY></BODY></DOCUMENT><TABLE><TBODY><TR><TD>1</TD></TR></TBODY></TABLE>"
+    assert "1: 표 1개를 읽지 못함" in parse_document("1", source.encode()).warnings

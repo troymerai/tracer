@@ -18,7 +18,7 @@ from pathlib import PurePosixPath
 
 from lxml import etree
 
-PARSER_VERSION = "1"
+PARSER_VERSION = "2"
 
 # DART 문서 양식에서 쓰는 태그. 본문에 "<당기말>"처럼 꺾쇠를 그냥 쓴 곳이 많아서
 # 여기에 없는 이름은 태그가 아니라 글자로 읽는다.
@@ -31,6 +31,10 @@ TAGS = (
 _NOT_TAG = re.compile(
     r"<(?!/?(?:%s)[\s/>]|!--|\?xml)" % "|".join(sorted(TAGS, key=len, reverse=True))
 )
+# 영문 이름은 쓰지 않는다. ENG=""Increase..."처럼 따옴표가 겹친 것이 있으면 거기서부터
+# 문서 구조가 어긋나 뒤쪽 표를 잃으므로 미리 지운다.
+_ENGLISH = re.compile(r"""\sENG="[^<>]*?"(?=\s+[A-Z][A-Z-]*="|\s*/?>)""")
+_TABLE_TAG = re.compile(r"<TABLE[\s>]")
 _NOT_ENTITY = re.compile(r"&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);)")
 
 CELL_TAGS = {"TH", "TD", "TE", "TU"}
@@ -92,19 +96,23 @@ def clean_source(raw: bytes) -> str:
         text = raw.decode("cp949", errors="replace")
     text = re.sub(r"^\s*<\?xml[^>]*\?>", "", text)
     text = text.replace("&cr;", "\n").replace("&nbsp;", " ")
-    return _NOT_ENTITY.sub("&amp;", _NOT_TAG.sub("&lt;", text))
+    return _ENGLISH.sub("", _NOT_ENTITY.sub("&amp;", _NOT_TAG.sub("&lt;", text)))
 
 
 def parse_document(doc_id: str, raw: bytes) -> ParsedDocument:
     parser = etree.XMLParser(recover=True, huge_tree=True, resolve_entities=False)
+    source = clean_source(raw)
     try:
-        root = etree.fromstring(clean_source(raw).encode("utf-8"), parser)
+        root = etree.fromstring(source.encode("utf-8"), parser)
     except etree.XMLSyntaxError:  # 빈 파일
         root = None
     warnings = [f"{doc_id}: 원문 {e.line}줄 {e.message}" for e in parser.error_log]
     walker = _Walker(doc_id, warnings)
     if root is not None:
         walker.walk(root, ())
+    lost = len(_TABLE_TAG.findall(source)) - walker.tables
+    if lost:
+        warnings.append(f"{doc_id}: 표 {lost}개를 읽지 못함")
     return ParsedDocument(doc_id, hashlib.sha256(raw).hexdigest(), walker.blocks, warnings)
 
 
@@ -160,6 +168,8 @@ class _Walker:
             block.unit = self._unit(block)
             _apply_unit(block)
         self.blocks.append(block)
+        if any(_holds_picture(cell, node) for cell in node.iter(*CELL_TAGS)):
+            self.warnings.append(f"{table_id}: 표 안에 그림이 있어 그림 속 글자는 읽지 못함")
         for inner in nested:
             self._table(inner, toc)
 
@@ -219,6 +229,13 @@ def _text(node) -> str:
             yield child.tail or ""
 
     return " ".join("".join(pieces(node)).split())
+
+
+def _holds_picture(cell, table) -> bool:
+    """글자 없이 그림만 든 칸. 안쪽 표의 칸은 그 표에서 따로 본다."""
+    if next(a for a in cell.iterancestors() if a.tag == "TABLE") is not table:
+        return False
+    return next(cell.iter("IMAGE", "IMG"), None) is not None and not _text(cell)
 
 
 def _span(cell, name: str) -> int:
