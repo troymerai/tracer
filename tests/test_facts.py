@@ -124,7 +124,7 @@ def amount(value, period=Period(2025, 4, True), fs_div="CFS"):
     [
         (5, -3, None, "흑자 전환"),
         (-5, -3, None, "적자 지속"),
-        (5, 0, None, "전년 값이 0이라 계산하지 않음"),
+        (5, 0, None, "비교할 값이 0이라 계산하지 않음"),
         (-5, 10, Decimal(-150), "적자 전환"),
         (12, 10, Decimal(20), ""),
     ],

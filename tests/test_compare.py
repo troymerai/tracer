@@ -1,8 +1,9 @@
+from dataclasses import replace
 from decimal import Decimal
 
 import pytest
 
-from tracer.facts.calc import Period
+from tracer.facts.calc import Calculator, Period
 from tracer.facts.compare import (
     Target,
     compare_quantity,
@@ -12,7 +13,6 @@ from tracer.facts.compare import (
     signed,
 )
 from tests.test_facts import DAEBO, MPLUS, repo  # noqa: F401
-from tracer.facts.calc import Calculator
 
 
 @pytest.mark.parametrize(
@@ -84,6 +84,26 @@ def test_compare(repo, target, text, result, cause):  # noqa: F811
     calc = Calculator(repo, MPLUS, "20261225")
     compared = compare_quantity(calc, target, parse_quantity(text))
     assert (compared.result, compared.cause) == (result, cause)
+
+
+def test_quarter_before(repo, monkeypatch):  # noqa: F811
+    assert str(Period(2026, 1, False).quarter_before()) == "2025년 4분기"
+    calc = Calculator(repo, MPLUS, "20261225")
+    this_quarter = calc.amount("revenue", Q3)
+    real = calc.amount
+
+    def amount(code, period, fs_div="CFS"):  # 2분기 보고서는 시험 자료에 없다
+        if period == Period(2026, 2, False):
+            return replace(this_quarter, period=period, value=this_quarter.value * 2)
+        return real(code, period, fs_div)
+
+    monkeypatch.setattr(calc, "amount", amount)
+    target = Target("매출액", "증가율", Q3, against="직전 분기")
+    assert compare_quantity(calc, target, parse_quantity("-50.0%")).result == "일치"
+    wrong = compare_quantity(calc, target, parse_quantity("-59.2%"))
+    assert (wrong.result, wrong.cause) == ("다름", "전년 동기 대비 값을 씀")
+    nine = compare_quantity(calc, replace(target, period=NINE), parse_quantity("-50.0%"))
+    assert (nine.result, nine.reason) == ("확인 불가", "누적 값은 직전 분기와 비교하지 않습니다")
 
 
 def test_turn(repo):  # noqa: F811

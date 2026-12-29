@@ -86,7 +86,7 @@ CREATE TABLE IF NOT EXISTS verdict (
 CREATE TABLE IF NOT EXISTS label (
     item_id        TEXT NOT NULL,
     labeler        TEXT NOT NULL,
-    first_verdict  TEXT NOT NULL,       -- AI 답을 보기 전에 고른 판정
+    first_verdict  TEXT,                -- AI 답을 보기 전에 고른 판정. 일괄 확정하면 비어 있다
     verdict        TEXT,                -- 확정한 판정. 아직이면 비어 있다
     evidence_spans TEXT NOT NULL,       -- JSON 목록
     seconds        REAL,                -- 첫 답을 저장하기까지 걸린 시간

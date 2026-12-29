@@ -43,6 +43,11 @@ class Period:
     def period_type(self) -> str:
         return "누적" if self.cumulative else "3개월"
 
+    def quarter_before(self) -> "Period":
+        if self.quarter == 1:
+            return Period(self.year - 1, 4, False)
+        return Period(self.year, self.quarter - 1, False)
+
     def __str__(self) -> str:
         if self.quarter == 4 and self.cumulative:
             return f"{self.year}년"
@@ -180,6 +185,16 @@ class Calculator:
             )
         return growth(now, before, notes)
 
+    def quarter_growth(self, code: str, period: Period, fs_div: str = "CFS") -> Answer:
+        """직전 분기와 비교한다. 손익은 3개월 값끼리만 견준다."""
+        # 1분기 누적은 1분기 3개월과 같은 값이다.
+        if period.cumulative and period.quarter != 1 and not ACCOUNTS[code].is_balance:
+            raise NotFound("누적 값은 직전 분기와 비교하지 않습니다")
+        period = Period(period.year, period.quarter, False)
+        now = self.amount(code, period, fs_div)
+        before = self.amount(code, period.quarter_before(), fs_div)
+        return change(now, before, _merge(now.notes, before.notes))
+
 
 def divide(name: str, top: Answer, bottom: Answer) -> Answer:
     if (top.period, top.fs_div) != (bottom.period, bottom.fs_div):
@@ -201,12 +216,16 @@ def growth(now: Answer, before: Answer, notes: tuple[str, ...] = ()) -> Answer:
     )
     if not same_length or now.fs_div != before.fs_div:
         raise BasisMismatch("증가율: 기간 길이나 연결 기준이 다릅니다.")
+    return change(now, before, notes)
+
+
+def change(now: Answer, before: Answer, notes: tuple[str, ...]) -> Answer:
     name = f"{now.name} 증가율"
     facts = now.facts + before.facts
     formula = f"({now.value:,} - {before.value:,}) / {before.value:,}"
     status, value = "", None
     if before.value == 0:
-        status = "전년 값이 0이라 계산하지 않음"
+        status = "비교할 값이 0이라 계산하지 않음"
     elif before.value < 0:
         status = "흑자 전환" if now.value > 0 else "적자 지속"
     else:

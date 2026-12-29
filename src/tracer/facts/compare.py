@@ -108,6 +108,7 @@ class Target:
     metric: str  # 금액, 증가율, 비율, 손익 전환
     period: Period
     fs_div: str = "CFS"
+    against: str = "전년 동기"  # 증가율과 손익 전환을 견줄 때. 직전 분기도 된다
 
 
 @dataclass(frozen=True)
@@ -128,6 +129,8 @@ def look_up(calc: Calculator, target: Target) -> Answer:
         raise NotFound(f"계정 사전에 없는 항목입니다: {target.item}")
     if target.metric == "금액":
         return calc.amount(account.code, target.period, target.fs_div)
+    if target.against == "직전 분기":
+        return calc.quarter_growth(account.code, target.period, target.fs_div)
     return calc.growth(account.code, target.period, target.fs_div)
 
 
@@ -150,7 +153,7 @@ def compare_quantity(calc: Calculator, target: Target, quantity: Quantity) -> Co
 
 
 def compare_turn(calc: Calculator, target: Target, claimed: str) -> Comparison:
-    """'흑자 전환했다' 같은 말을 전년 같은 기간의 값으로 확인한다."""
+    """'흑자 전환했다' 같은 말을 비교하는 기간의 값으로 확인한다."""
     try:
         answer = look_up(calc, target)
     except NotFound as error:
@@ -170,6 +173,9 @@ def find_cause(calc: Calculator, target: Target, quantity: Quantity) -> str:
     other_fs = "OFS" if target.fs_div == "CFS" else "CFS"
     name = "별도 값을 씀" if other_fs == "OFS" else "연결 값을 씀"
     tries.append((name, replace(target, fs_div=other_fs), quantity))
+    if target.metric == "증가율":
+        other_against = "전년 동기" if target.against == "직전 분기" else "직전 분기"
+        tries.append((f"{other_against} 대비 값을 씀", replace(target, against=other_against), quantity))
     if quantity.unit == "원":
         for factor, word in ((10, "10배"), (100, "100배"), (1000, "1,000배")):
             for scale, side in ((Decimal(factor), "작게"), (1 / Decimal(factor), "크게")):

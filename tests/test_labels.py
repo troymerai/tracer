@@ -40,6 +40,16 @@ def test_first_answer_stays_after_confirming(tmp_path, drafts):
     repo.close()
 
 
+def test_accepted_draft_is_not_counted_as_agreement(tmp_path, drafts):
+    repo = Repo(tmp_path / "t.db")
+    repo.accept_draft("P01", "a", AGREES, ["x#p-1"], "일괄 확정")
+    saved = repo.labels("a")
+    assert (saved["P01"]["first"], saved["P01"]["seconds"]) == (None, None)
+    assert saved["P01"]["verdict"] == AGREES
+    assert agreement(saved, drafts) == (0, 0)
+    repo.close()
+
+
 def test_practice_items_carry_no_answers():
     items = load_items()
     assert len({i.id for i in items}) == 30

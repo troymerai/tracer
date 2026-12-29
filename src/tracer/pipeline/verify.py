@@ -20,7 +20,7 @@ from tracer.llm.schemas import Claim, ClaimList, Judgement
 from tracer.pipeline.verdict import OPINION, UNKNOWN, Findings, decide
 from tracer.retrieval.search import Chunk, Searcher, expand_query
 
-CLAIM_PROMPT = "claims_v2"
+CLAIM_PROMPT = "claims_v3"
 JUDGE_PROMPT = "judge_v3"
 TOP = 5
 
@@ -124,9 +124,11 @@ class Verifier:
         if not claim.basis:
             notes.append("연결 기준으로 보았습니다")
         if claim.compared_with == "그 밖":
-            return _unknown(claim, "전년 같은 기간과의 비교만 확인할 수 있습니다")
+            return _unknown(claim, "전년 같은 기간이나 직전 분기와의 비교만 확인할 수 있습니다")
 
-        target = Target(claim.item, claim.metric, period, fs_div)
+        target = Target(
+            claim.item, claim.metric, period, fs_div, claim.compared_with or "전년 동기"
+        )
         if claim.metric == "손익 전환":
             compared = compare_turn(self.calc, target, claim.value)
         else:

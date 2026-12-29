@@ -22,7 +22,7 @@ from tracer.pipeline.verdict import (
     OPPOSITE,
     UNKNOWN,
 )
-from tracer.pipeline.verify import SentenceResult, Verifier
+from tracer.pipeline.verify import CLAIM_PROMPT, JUDGE_PROMPT, SentenceResult, Verifier
 from tracer.retrieval.search import Searcher, load_chunks
 from tracer.store.repo import Repo
 
@@ -69,8 +69,18 @@ def sentence_verdict(result: SentenceResult) -> str:
     return next((v for v in WORST_FIRST if v in verdicts), result.problem or "판정 없음")
 
 
+class RecordingVerifier(Verifier):
+    """모델이 주장을 어떻게 나눴는지도 남긴다. 틀린 원인을 가릴 때 쓴다."""
+
+    split: list = []
+
+    def _claims(self, text, context):
+        self.split = super()._claims(text, context)
+        return self.split
+
+
 def run_labels(backend: Backend, max_calls: int, cache_dir: Path | None = None):
-    """확정한 라벨과 견준다. (문항, 정답, 모델 판정) 목록과 사용량을 준다."""
+    """확정한 라벨과 견준다. 문항별 기록과 사용량을 준다."""
     repo = Repo(DATA_DIR / "tracer.db")
     try:
         answers = repo.labels(LABELER)
@@ -85,12 +95,41 @@ def run_labels(backend: Backend, max_calls: int, cache_dir: Path | None = None):
             key = (item.stock_code, item.as_of)
             if key not in verifiers:
                 calc = Calculator(repo, repo.corp_code(item.stock_code), item.as_of)
-                verifiers[key] = Verifier(calc, Searcher(load_chunks(repo, *key)), llm)
-            [result] = verifiers[key].run(item.sentence)
-            rows.append((item, answers[item.id]["verdict"], sentence_verdict(result)))
+                verifiers[key] = RecordingVerifier(calc, Searcher(load_chunks(repo, *key)), llm)
+            verifier = verifiers[key]
+            verifier.split = []
+            started = time.monotonic()
+            [result] = verifier.run(item.sentence)
+            seconds = time.monotonic() - started
+            gold = answers[item.id]
+            rows.append({
+                "id": item.id,
+                "sentence": item.sentence,
+                "gold": gold["verdict"],
+                "got": sentence_verdict(result),
+                "seconds": round(seconds, 1),
+                "evidence_rank": evidence_rank(verifier.searcher, item.sentence, gold["evidence"]),
+                "gold_evidence": gold["evidence"],
+                "split": [c.model_dump(exclude_none=True) for c in verifier.split],
+                "claims": [
+                    {
+                        "quote": c.quote, "verdict": c.verdict, "found": c.found,
+                        "cause": c.cause, "reason": c.reason, "evidence": c.evidence,
+                    }
+                    for c in result.claims
+                ],
+                "problem": result.problem,
+            })
         return rows, llm.usage
     finally:
         repo.close()
+
+
+def evidence_rank(searcher: Searcher, sentence: str, gold: list[str]) -> int | None:
+    """정답 근거가 검색 결과 몇 번째에 처음 나오는지. 20번째 안에 없으면 None."""
+    wanted = {"#".join(span.split("#")[:2]) for span in gold}
+    found = [c.span_id for c in searcher.search(sentence, 20)]
+    return next((i for i, span in enumerate(found, 1) if span in wanted), None)
 
 
 def main() -> None:
@@ -99,6 +138,7 @@ def main() -> None:
     parser.add_argument("--max-calls", type=int, default=0, help="기본 40, --labels는 100")
     parser.add_argument("--labels", action="store_true", help="확정한 30문항으로 채점")
     parser.add_argument("--fresh", action="store_true", help="저장된 답을 쓰지 않는다. 속도를 잴 때 쓴다")
+    parser.add_argument("--save", type=Path, help="문항별 결과를 남길 json 파일")
     args = parser.parse_args()
     cache_dir = None if args.fresh else DATA_DIR / "llm_cache"
     try:
@@ -109,20 +149,35 @@ def main() -> None:
     started = time.monotonic()
     if args.labels:
         rows, usage = run_labels(backend, args.max_calls or 100, cache_dir)
-        for item, gold, got in rows:
-            print(item.id, "맞음" if got == gold else f"판정 {got}, 정답 {gold}: {item.sentence}")
-        right, total = sum(got == gold for _, gold, got in rows), len(rows)
+        for row in rows:
+            same = row["got"] == row["gold"]
+            print(row["id"], "맞음" if same else f"판정 {row['got']}, 정답 {row['gold']}: {row['sentence']}")
+        right, total = sum(row["got"] == row["gold"] for row in rows), len(rows)
     else:
         results, wrong, usage = run(backend, args.max_calls or 40, cache_dir)
         for result, differences in zip(results, wrong, strict=True):
             print(result.sentence.number, "맞음" if not differences else "; ".join(differences))
         right, total = sum(not w for w in wrong), len(wrong)
+    seconds = time.monotonic() - started
     cost = usage.cost(backend.model)
     print(
         f"{right}/{total} 맞음, 호출 {usage.calls}번 (다시 쓴 답 {usage.reused}개), "
-        f"토큰 {usage.input_tokens:,}/{usage.output_tokens:,}, {time.monotonic() - started:.0f}초"
+        f"토큰 {usage.input_tokens:,}/{usage.output_tokens:,}, {seconds:.0f}초"
         + (f", 약 ${cost:.4f}" if cost is not None else "")
     )
+    if args.save:
+        if not args.labels:
+            raise SystemExit("--save는 --labels와 함께 씁니다")
+        summary = {
+            "model": backend.model, "prompts": [CLAIM_PROMPT, JUDGE_PROMPT],
+            "labels": "whitefox 요청으로 AI 초안을 일괄 확정한 30문항",
+            "right": right, "total": total, "calls": usage.calls, "reused": usage.reused,
+            "tokens": [usage.input_tokens, usage.output_tokens], "cost": cost,
+            "seconds": round(seconds), "items": rows,
+        }
+        args.save.parent.mkdir(exist_ok=True)
+        with args.save.open("x", encoding="utf-8", newline="\n") as file:  # 있던 점수는 덮어쓰지 않는다
+            json.dump(summary, file, ensure_ascii=False, indent=1)
 
 
 if __name__ == "__main__":

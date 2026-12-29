@@ -244,6 +244,20 @@ class Repo:
                 ),
             )
 
+    def accept_draft(
+        self, item_id: str, labeler: str, verdict: str, evidence: list[str], memo: str
+    ) -> None:
+        """AI 초안을 그대로 확정한다. 직접 푼 답이 아니므로 첫 답과 시간은 비워 둔다."""
+        with self.db:
+            self.db.execute(
+                "INSERT INTO label (item_id, labeler, verdict, evidence_spans, memo, saved_at)"
+                " VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    item_id, labeler, verdict, json.dumps(evidence), memo,
+                    datetime.now().astimezone().isoformat(timespec="seconds"),
+                ),
+            )
+
     def confirm_label(
         self, item_id: str, labeler: str, verdict: str, evidence: list[str], memo: str
     ) -> None:

@@ -20,7 +20,7 @@ class Claim(Strict):
     item: Item | None
     metric: Literal["금액", "증가율", "비율", "손익 전환"] | None
     value: str | None  # 문장에 적힌 숫자와 단위
-    compared_with: Literal["전년 동기", "그 밖"] | None
+    compared_with: Literal["전년 동기", "직전 분기", "그 밖"] | None
     period: str | None  # 2026Q3, 2026Q3누적, 2025
     basis: Literal["연결", "별도"] | None
 

@@ -87,15 +87,17 @@ def answer_side(repo: Repo, item, saved: dict, index: int, total: int) -> None:
         verdict = st.radio("판정", VERDICTS, index=None, key=f"first-{item.id}")
     else:
         draft = load_ai_draft(item.id, saved)
-        same = draft["verdict"] == mine["first"]
         with st.container(border=True):
-            st.markdown(f"내 첫 답: **{mine['first']}**  \nAI 답: **{draft['verdict']}** "
+            first = mine["first"] or "없음 (일괄 확정)"
+            st.markdown(f"내 첫 답: **{first}**  \nAI 답: **{draft['verdict']}** "
                         f"(확신 {draft['confidence']})")
             st.write(draft["reason"])
             for span_id in draft["evidence"]:
                 st.button(place(repo, span_id), key=f"ai-{item.id}-{span_id}",
                           on_click=open_filing, args=(span_id,))
-        st.write("두 답이 같습니다." if same else "두 답이 다릅니다. 원문을 보고 정해 주세요.")
+        if mine["first"]:
+            same = draft["verdict"] == mine["first"]
+            st.write("두 답이 같습니다." if same else "두 답이 다릅니다. 원문을 보고 정해 주세요.")
         current = mine["verdict"] or mine["first"]
         verdict = st.radio("확정할 판정", VERDICTS, index=VERDICTS.index(current),
                            key=f"final-{item.id}")
@@ -209,7 +211,10 @@ def main() -> None:
                 st.markdown(ITEMS.with_name("criteria.md").read_text(encoding="utf-8"))
         if all(done):
             same, total = agreement(saved)
-            st.success(f"모두 확정했습니다. AI 답을 보기 전 판정이 AI와 같은 문항은 {total}개 중 {same}개입니다.")
+            st.success("모두 확정했습니다. " + (
+                f"AI 답을 보기 전 판정이 AI와 같은 문항은 {total}개 중 {same}개입니다."
+                if total else "가리고 푼 문항이 없어 AI와의 일치율은 재지 않았습니다."
+            ))
         index = st.session_state.index
         left, right = st.columns([2, 3], gap="large")
         with left:

@@ -31,7 +31,7 @@ def load_ai_draft(item_id: str, saved: dict[str, dict], path: Path = AI_DRAFTS) 
 
 
 def agreement(saved: dict[str, dict], path: Path = AI_DRAFTS) -> tuple[int, int]:
-    """(AI 답을 보기 전 판정이 AI와 같은 문항 수, 답한 문항 수)"""
-    drafts = [load_ai_draft(item, saved, path) for item in saved]
+    """(AI 답을 보기 전 판정이 AI와 같은 문항 수, 가리고 푼 문항 수)"""
+    drafts = [load_ai_draft(item, saved, path) for item in saved if saved[item]["first"]]
     same = sum(d["verdict"] == saved[d["id"]]["first"] for d in drafts)
     return same, len(drafts)
