@@ -82,7 +82,7 @@ def test_local_model_answers_and_never_sees_openai_key(settings, server):
     settings["OPENAI_API_KEY"] = "sk-secret"
     backend = connect(CHOICES["qwen3.5-9b"])
     client = LLMClient(backend)
-    assert client.ask("judge_v2", "질문", Judgement).label == "불충분"
+    assert client.ask("judge_v3", "질문", Judgement).label == "불충분"
     assert client.usage.input_tokens == 7
     path, _, body = server[-1]
     assert path == "/v1/chat/completions"
@@ -135,6 +135,6 @@ def test_saved_answers_are_separate_for_each_model(tmp_path):
 
     first, second = Fake("gpt-6-luna"), Fake("Qwen/Qwen3.5-9B")
     for backend in (first, second, first):
-        LLMClient(backend, cache_dir=tmp_path).ask("judge_v2", "질문", Judgement)
+        LLMClient(backend, cache_dir=tmp_path).ask("judge_v3", "질문", Judgement)
     assert (first.calls, second.calls) == (1, 1)
     assert sorted(p.name for p in tmp_path.iterdir()) == ["Qwen_Qwen3.5-9B", "gpt-6-luna"]

@@ -4,6 +4,7 @@ tracer sync 259630                         공시 받기
 tracer parse 259630                        받은 공시를 문단, 표, 수치로 나누기
 tracer show 259630 영업이익률 2026년3분기    수치 조회
 tracer verify 259630 초안.docx              초안 대조
+tracer app                                 브라우저 화면
 """
 
 import argparse
@@ -38,7 +39,7 @@ def main() -> int:
     show.add_argument("--as-of", default=f"{date.today():%Y%m%d}", help="작성일 YYYYMMDD")
     verify = commands.add_parser("verify", help="초안을 공시와 대조")
     verify.add_argument("stock_code")
-    verify.add_argument("draft", type=Path, help="txt 또는 docx 파일")
+    verify.add_argument("draft", type=Path, help="docx, hwpx, txt 파일")
     verify.add_argument("--as-of", default=f"{date.today():%Y%m%d}", help="작성일 YYYYMMDD")
     verify.add_argument("--model", default="", help="gpt-6-luna 또는 qwen3.5-9b (기본: .env의 LLM_MODEL)")
     verify.add_argument("--max-calls", type=int, default=40, help="모델 호출 한도")
@@ -47,9 +48,32 @@ def main() -> int:
         action="store_true",
         help="모델의 답을 data/에 저장해 다시 쓴다. 답에 초안 문장이 들어가므로 시험용 초안에만 쓴다",
     )
+    app = commands.add_parser("app", help="브라우저 화면 열기")
+    app.add_argument("--port", type=int, default=8600)
+    app.add_argument("--no-open", action="store_true", help="브라우저를 열지 않는다")
     args = parser.parse_args()
-    run = {"sync": run_sync, "parse": run_parse, "show": run_show, "verify": run_verify}
+    run = {
+        "sync": run_sync, "parse": run_parse, "show": run_show, "verify": run_verify,
+        "app": run_app,
+    }
     return run[args.command](args)
+
+
+def run_app(args) -> int:
+    import threading
+    import webbrowser
+
+    import uvicorn
+
+    from tracer.app.server import create_app
+
+    url = f"http://localhost:{args.port}"
+    print(f"{url} 에서 열립니다. 끝내려면 이 창에서 Ctrl+C를 누르세요.")
+    if not args.no_open:
+        threading.Timer(1.5, webbrowser.open, [url]).start()
+    # 같은 와이파이의 다른 기기에서도 접속하지 못하게 이 PC 주소에만 연다.
+    uvicorn.run(create_app(), host="127.0.0.1", port=args.port, log_level="warning")
+    return 0
 
 
 def run_verify(args) -> int:

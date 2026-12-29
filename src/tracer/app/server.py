@@ -1,0 +1,286 @@
+"""브라우저 화면이 부르는 API. 이 PC에서만 접속할 수 있다.
+
+초안과 채팅은 디스크에 쓰지 않는다. 대조 결과는 메모리에만 두고 화면을 떠나면 지운다.
+"""
+
+import threading
+import uuid
+from collections import OrderedDict
+from dataclasses import dataclass, field
+from datetime import date
+from pathlib import Path
+from urllib.parse import unquote, urlsplit
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from tracer.app import views
+from tracer.chat.answer import Company, Subject, ask
+from tracer.config import DATA_DIR, ConfigError
+from tracer.drafts.extract import MAX_BYTES, DraftError, extract_text
+from tracer.drafts.sentences import split_sentences
+from tracer.facts.calc import Calculator
+from tracer.llm.client import LLMClient, LLMError, LLMUnavailable
+from tracer.llm.models import CHOICES, choose, connect
+from tracer.pipeline.verify import SentenceResult, Verifier
+from tracer.retrieval.search import Searcher, load_chunks
+from tracer.store.repo import Repo
+
+STATIC = Path(__file__).with_name("static")
+LOCAL_HOSTS = {"localhost", "127.0.0.1"}
+MAX_SENTENCES = 100
+CALLS_PER_SENTENCE = 3
+KEPT_JOBS = 5
+
+
+class Verification(BaseModel):
+    company: str
+    as_of: date
+    model: str
+    text: str = Field(max_length=100_000)
+
+
+class ChatQuestion(BaseModel):
+    company: str
+    model: str
+    question: str = Field(min_length=1, max_length=500)
+    previous: Subject | None = None
+
+
+class Stopped(Exception):
+    pass
+
+
+@dataclass
+class Job:
+    total: int
+    step: str = "공시를 읽는 중입니다"
+    done: int = 0
+    error: str = ""
+    result: dict | None = None
+    stop: threading.Event = field(default_factory=threading.Event)
+
+
+class Library:
+    """회사의 공시. 낱말로 나누는 데 몇 초가 걸려 최근에 쓴 것을 기억한다."""
+
+    def __init__(self, data_dir: Path):
+        self.data_dir = data_dir
+        self._searchers: OrderedDict[tuple[str, str], Searcher] = OrderedDict()
+        self._lock = threading.Lock()
+
+    def repo(self) -> Repo:
+        return Repo(self.data_dir / "tracer.db")
+
+    def companies(self, repo: Repo) -> dict[str, str]:
+        names = {}
+        for code in repo.stock_codes():
+            folder = next((self.data_dir / "raw").glob(f"{code}_*"), None)
+            names[code] = folder.name.partition("_")[2] if folder else code
+        return names
+
+    def searcher(self, repo: Repo, stock_code: str, as_of: str) -> Searcher:
+        key = (stock_code, as_of)
+        with self._lock:
+            if key not in self._searchers:
+                self._searchers[key] = Searcher(load_chunks(repo, stock_code, as_of))
+            self._searchers.move_to_end(key)
+            while len(self._searchers) > 3:
+                self._searchers.popitem(last=False)
+            return self._searchers[key]
+
+
+def create_app(data_dir: Path = DATA_DIR, connect_model=connect) -> FastAPI:
+    app = FastAPI(title="Tracer", docs_url=None, redoc_url=None, openapi_url=None)
+    library = Library(data_dir)
+    jobs: OrderedDict[str, Job] = OrderedDict()
+
+    @app.middleware("http")
+    async def only_this_pc(request: Request, call_next):
+        # 다른 웹사이트가 이 서버로 요청을 보내 모델을 부르거나 결과를 읽지 못하게 한다.
+        origin = request.headers.get("origin")
+        host = urlsplit(f"//{request.headers.get('host', '')}")
+        if host.hostname not in LOCAL_HOSTS or (
+            origin and urlsplit(origin).netloc != host.netloc
+        ):
+            return JSONResponse({"detail": "이 PC에서만 쓸 수 있습니다."}, 403)
+        response = await call_next(request)
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'"
+        )
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    @app.exception_handler(ConfigError)
+    @app.exception_handler(LLMUnavailable)
+    @app.exception_handler(LLMError)
+    @app.exception_handler(DraftError)
+    async def say_why(request: Request, error: Exception):
+        return JSONResponse({"detail": str(error)}, 400)
+
+    @app.get("/api/start")
+    def start() -> dict:
+        repo = library.repo()
+        try:
+            companies = library.companies(repo)
+        finally:
+            repo.close()
+        return {
+            "companies": [{"code": c, "name": n} for c, n in companies.items()],
+            "models": [
+                {"name": c.name, "label": c.label, "local": c.local} for c in CHOICES.values()
+            ],
+            "model": choose().name,
+            "today": f"{date.today():%Y-%m-%d}",
+        }
+
+    @app.post("/api/drafts/extract")
+    async def extract(request: Request) -> dict:
+        body = bytearray()
+        async for part in request.stream():
+            body += part
+            if len(body) > MAX_BYTES:
+                raise DraftError("파일이 10MB를 넘습니다.")
+        name = unquote(request.headers.get("x-file-name", ""))
+        return {"text": extract_text(name, bytes(body))}
+
+    @app.post("/api/verifications")
+    def verify(wanted: Verification) -> dict:
+        text = wanted.text.replace("\r\n", "\n")
+        sentences = len(split_sentences(text))
+        if not sentences:
+            raise DraftError("초안에 글이 없습니다.")
+        if sentences > MAX_SENTENCES:
+            raise DraftError(
+                f"한 번에 {MAX_SENTENCES}문장까지 대조합니다. 지금은 {sentences}문장입니다."
+            )
+        repo = library.repo()
+        try:
+            if wanted.company not in library.companies(repo):
+                raise HTTPException(404, "받아 둔 공시가 없는 회사입니다.")
+        finally:
+            repo.close()
+        # 여기서 연결되지 않으면 초안은 아무 데도 보내지 않은 채 끝난다.
+        backend = connect_model(choose(wanted.model))
+        llm = LLMClient(backend, max_calls=sentences * CALLS_PER_SENTENCE)
+        job_id, job = uuid.uuid4().hex, Job(total=sentences)
+        jobs[job_id] = job
+        while len(jobs) > KEPT_JOBS:
+            _, old = jobs.popitem(last=False)
+            old.stop.set()
+        threading.Thread(
+            target=run_job, args=(library, job, wanted, text, llm), daemon=True
+        ).start()
+        return {"id": job_id}
+
+    @app.get("/api/jobs/{job_id}")
+    def job_state(job_id: str) -> dict:
+        job = jobs.get(job_id)
+        if not job:
+            raise HTTPException(404, "대조 결과가 없습니다. 다시 시작해 주세요.")
+        return {
+            "step": job.step, "done": job.done, "total": job.total,
+            "error": job.error, "result": job.result,
+        }
+
+    @app.delete("/api/jobs/{job_id}")
+    def forget(job_id: str) -> dict:
+        job = jobs.pop(job_id, None)
+        if job:
+            job.stop.set()
+        return {}
+
+    @app.post("/api/chat")
+    def chat(wanted: ChatQuestion) -> dict:
+        repo = library.repo()
+        try:
+            as_of = f"{date.today():%Y%m%d}"
+            name = library.companies(repo).get(wanted.company)
+            latest = repo.latest_period(wanted.company, as_of) if name else None
+            if not latest:
+                raise HTTPException(404, "받아 둔 공시가 없는 회사입니다.")
+            llm = LLMClient(connect_model(choose(wanted.model)), max_calls=2)
+            reply = ask(
+                wanted.question,
+                wanted.previous,
+                Company(name, latest),
+                Calculator(repo, repo.corp_code(wanted.company), as_of),
+                library.searcher(repo, wanted.company, as_of),
+                llm,
+            )
+            return {
+                "text": reply.text,
+                "detail": reply.detail,
+                "formula": reply.formula,
+                "passages": reply.passages,
+                "sources": views.sources(
+                    repo, reply.evidence, f"{wanted.question} {reply.search}"
+                ),
+                "subject": reply.subject.model_dump() if reply.subject else None,
+            }
+        finally:
+            repo.close()
+
+    @app.get("/api/filings/{doc_id}/section")
+    def section(doc_id: str, span: str = "", index: int | None = None) -> dict:
+        try:
+            found = views.Section(views.filing_path(data_dir, doc_id), span, index)
+        except LookupError:
+            raise HTTPException(404, "저장된 원문에서 이 부분을 찾지 못했습니다.") from None
+        repo = library.repo()
+        try:
+            report, day = repo.filing_name(doc_id[:14])
+        finally:
+            repo.close()
+        return {
+            "report": report,
+            "date": f"{day[:4]}.{day[4:6]}.{day[6:]}",
+            "title": found.title,
+            "html": found.body,
+            "index": found.index,
+            "count": found.count,
+        }
+
+    @app.get("/")
+    def page() -> FileResponse:
+        return FileResponse(STATIC / "index.html")
+
+    app.mount("/static", StaticFiles(directory=STATIC), name="static")
+    return app
+
+
+def run_job(library: Library, job: Job, wanted: Verification, text: str, llm: LLMClient) -> None:
+    repo = library.repo()
+
+    def report(result: SentenceResult) -> None:
+        job.done = result.sentence.number
+        if job.stop.is_set():
+            raise Stopped
+
+    try:
+        as_of = f"{wanted.as_of:%Y%m%d}"
+        calc = Calculator(repo, repo.corp_code(wanted.company), as_of)
+        searcher = library.searcher(repo, wanted.company, as_of)
+        if job.stop.is_set():
+            return
+        job.step = "문장을 공시와 비교하는 중입니다"
+        results = Verifier(calc, searcher, llm).run(text, report)
+        if all(r.problem for r in results):
+            job.error = results[0].problem
+            return
+        cost = llm.usage.cost(llm.backend.model)
+        job.result = {
+            "pieces": views.draft_view(repo, text, results),
+            "model": llm.backend.model,
+            "calls": llm.usage.calls,
+            "cost": f"{cost:.4f}" if cost is not None else "",
+        }
+    except Stopped:
+        pass
+    except Exception as error:  # 화면이 끝없이 기다리지 않게 한다
+        job.error = f"대조하다가 멈췄습니다 ({type(error).__name__})"
+        raise
+    finally:
+        repo.close()

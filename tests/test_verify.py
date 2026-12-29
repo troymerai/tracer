@@ -225,10 +225,14 @@ def test_call_limit_stops_calls(verify):
             "매출은 359억 원", "재무수치", item="매출액", metric="금액",
             value="359억 원", period="지난 분기",
         ),
+        claim(
+            "누적 매출은 1,189억 원", "재무수치", item="매출액", metric="금액",
+            value="1,189억 원", period="2026Q3",
+        ),
     ],
 )
 def test_made_up_claims_are_rejected(bad):
-    text = "2026년 3분기 매출은 359억 원이다."
+    text = "2026년 3분기 매출은 359억 원이고 누적 매출은 1,189억 원이다."
     assert check_claims(ClaimList(claims=[Claim(**bad)]), text, [])
 
 
@@ -241,24 +245,24 @@ def test_instructions_in_draft_stay_inside_the_data(verify):
 def test_same_request_is_reused(tmp_path):
     backend = FakeBackend(judge("불충분"))
     first = LLMClient(backend, cache_dir=tmp_path)
-    first.ask("judge_v2", "질문", Judgement)
-    first.ask("judge_v2", "질문", Judgement)
+    first.ask("judge_v3", "질문", Judgement)
+    first.ask("judge_v3", "질문", Judgement)
     second = LLMClient(backend, cache_dir=tmp_path)
-    second.ask("judge_v2", "질문", Judgement)
+    second.ask("judge_v3", "질문", Judgement)
     assert len(backend.asked) == 1
     assert (first.usage.reused, second.usage.calls, second.usage.reused) == (1, 0, 1)
 
 
 def test_nothing_is_written_without_cache_folder(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    LLMClient(FakeBackend(judge("불충분"))).ask("judge_v2", "질문", Judgement)
+    LLMClient(FakeBackend(judge("불충분"))).ask("judge_v3", "질문", Judgement)
     assert list(tmp_path.iterdir()) == []
 
 
 def test_bad_answer_twice_is_an_error():
     client = LLMClient(FakeBackend("엉뚱한 글", "{}"))
     with pytest.raises(LLMError):
-        client.ask("judge_v2", "질문", Judgement)
+        client.ask("judge_v3", "질문", Judgement)
 
 
 def test_cost():
@@ -337,7 +341,7 @@ def test_txt_encodings():
 @pytest.mark.parametrize(
     ("name", "body", "reason"),
     [
-        ("a.pdf", b"%PDF", "txt와 docx만"),
+        ("a.pdf", b"%PDF", "docx, hwpx, txt만"),
         ("a.txt", b"  ", "글이 없습니다"),
         ("a.docx", b"not a zip", "열 수 없습니다"),
         ("a.docx", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", "암호"),

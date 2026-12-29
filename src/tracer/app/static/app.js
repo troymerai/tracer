@@ -1,0 +1,572 @@
+'use strict';
+const $ = id => document.getElementById(id);
+const make = (tag, cls, text) => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+};
+const small = () => matchMedia('(max-width:900px)').matches;
+
+async function api(path, options = {}) {
+  let response;
+  try {
+    response = await fetch(path, options);
+  } catch {
+    throw new Error('Tracer가 꺼져 있습니다. 명령 창에서 다시 켜 주세요.');
+  }
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(typeof body.detail === 'string' ? body.detail : '입력한 내용을 확인해 주세요.');
+  }
+  return body;
+}
+const post = (path, body) => api(path, {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+});
+
+let info = { companies: [], models: [] };
+let tab = 'draft';
+let stage = 'start'; // start, run, review
+let job = null;
+let result = null;
+let cur = 0; // 보고 있는 문장. -1이면 마침
+let editing = false;
+const shown = { draft: null, ask: null }; // 탭마다 오른쪽에 띄운 근거
+
+/* ---------- 공시 원문 ---------- */
+let viewTurn = 0;
+async function openSource(source, index) {
+  const doc = source.spans[0].split('#')[0];
+  const query = index === undefined ? `span=${encodeURIComponent(source.spans[0])}` : `index=${index}`;
+  const turn = ++viewTurn;
+  let part;
+  try {
+    part = await api(`/api/filings/${doc}/section?${query}`);
+  } catch (error) {
+    if (turn === viewTurn) emptyView(error.message);
+    return;
+  }
+  if (turn !== viewTurn) return;
+  $('where').textContent = `${part.report}, ${part.date} 접수`;
+  $('file').innerHTML = part.html; // 서버가 글자만 골라 만든 HTML이다
+  for (const table of $('file').querySelectorAll('table')) {
+    const wrap = make('div', 'tw');
+    table.replaceWith(wrap);
+    wrap.append(table);
+  }
+  for (const cell of $('file').querySelectorAll('td')) {
+    cell.classList.toggle('long', !/^[\s\d,.()%△▲\-−]*$/.test(cell.textContent));
+  }
+  for (const id of source.spans) {
+    const spot = document.getElementById(id);
+    for (const e of spot?.tagName === 'TABLE' ? hitRows(spot, source.words) : [spot]) e?.classList.add('hit');
+  }
+  $('prev').disabled = part.index === 0;
+  $('next').disabled = part.index === part.count - 1;
+  $('prev').onclick = () => openSource(source, part.index - 1);
+  $('next').onclick = () => openSource(source, part.index + 1);
+  $('dart').href = `https://dart.fss.or.kr/dsaf001/main.do?rcpNo=${doc.slice(0, 14)}`;
+  for (const id of ['prev', 'next', 'dart']) $(id).hidden = false;
+  const view = $('view');
+  const hit = view.querySelector('.hit');
+  view.scrollTop = 0;
+  if (hit) {
+    const wrap = hit.closest('.tw');
+    if (wrap && hit.tagName === 'TD') wrap.scrollLeft = hit.offsetLeft + hit.offsetWidth - wrap.clientWidth + 8;
+    const top = hit.getBoundingClientRect().top - view.getBoundingClientRect().top;
+    view.scrollTop = Math.max(0, top - view.clientHeight * .3);
+  }
+}
+// 표 전체가 근거일 때는 주장에 나온 낱말이 몰려 있는 줄만 칠한다. 여러 줄에 흔한 낱말은 덜 친다.
+function hitRows(table, words) {
+  const rows = [...table.rows].map(row => {
+    const text = row.textContent.toLowerCase();
+    return { row, text, numbers: new Set((text.match(/\d[\d,]*(?:\.\d+)?/g) ?? []).map(n => n.replace(/^0+/, ''))) };
+  });
+  const score = new Map(rows.map(r => [r, 0]));
+  for (const word of words) {
+    const found = rows.filter(r => (/^\d/.test(word) ? r.numbers.has(word) : r.text.includes(word)));
+    for (const r of found) score.set(r, score.get(r) + 1 / found.length);
+  }
+  const best = Math.max(0, ...score.values());
+  if (!best) return [table];
+  return rows.filter(r => score.get(r) >= best * .6).map(r => r.row);
+}
+function emptyView(message) {
+  viewTurn++;
+  $('where').textContent = '공시 원문';
+  $('file').replaceChildren(make('p', 'none', message));
+  for (const id of ['prev', 'next', 'dart']) $(id).hidden = true;
+}
+function show(source) {
+  shown[tab] = source;
+  if (source) openSource(source);
+  else if (tab === 'ask') emptyView('답을 받으면 근거가 여기에 열립니다.');
+  else emptyView(cur < 0 ? '문장을 누르면 근거가 여기에 열립니다.' : '이 문장에는 보여 드릴 원문이 없습니다.');
+}
+function sourceButton(source) {
+  const button = make('button', 'src', `원문: ${source.label}, ${source.date} 접수`);
+  button.type = 'button';
+  if (source === shown[tab]) button.classList.add('now');
+  button.onclick = () => {
+    document.querySelectorAll('.src.now').forEach(b => b.classList.remove('now'));
+    button.classList.add('now');
+    show(source);
+    if (small()) $('right').scrollIntoView();
+  };
+  return button;
+}
+
+/* ---------- 초안 넣기 ---------- */
+function fail(message) {
+  $('err').textContent = message;
+  $('err').hidden = !message;
+}
+async function takeFile(file) {
+  if (!file) return;
+  fail('');
+  if (!/\.(docx|hwpx|txt)$/i.test(file.name)) {
+    return fail(`${file.name}: 읽을 수 없는 형식입니다. docx, hwpx, txt 파일을 골라 주세요.`);
+  }
+  if (file.size > 10 * 1024 * 1024) return fail('파일이 10MB를 넘습니다.');
+  try {
+    const { text } = await api('/api/drafts/extract', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream', 'X-File-Name': encodeURIComponent(file.name) },
+      body: file,
+    });
+    $('txt').value = text;
+    $('fn').textContent = file.name;
+    $('fi').textContent = '아래에서 꺼낸 글을 확인하고, 깨진 곳이 있으면 고쳐 주세요';
+    $('txt-label').textContent = '파일에서 꺼낸 글';
+    $('pickf').textContent = '다른 파일';
+  } catch (error) {
+    fail(`${file.name}: ${error.message}`);
+  }
+}
+function resetStart() {
+  $('txt').value = '';
+  $('fn').textContent = '파일을 여기에 끌어다 놓으세요';
+  $('fi').textContent = 'Word(docx), 한글(hwpx), 텍스트(txt)';
+  $('txt-label').textContent = '또는 초안 붙여넣기';
+  $('pickf').textContent = '파일 고르기';
+}
+async function run() {
+  fail('');
+  if (!$('txt').value.trim()) return fail('초안을 올리거나 붙여넣어 주세요.');
+  if (!$('day').value) return fail('초안 작성일을 골라 주세요.');
+  $('run').disabled = true;
+  try {
+    job = (await post('/api/verifications', {
+      company: $('company').value, as_of: $('day').value, model: $('model').value, text: $('txt').value,
+    })).id;
+  } catch (error) {
+    return fail(error.message);
+  } finally {
+    $('run').disabled = false;
+  }
+  stage = 'run';
+  progress({ step: '공시를 읽는 중입니다', done: 0, total: 1 });
+  draw();
+  watch(job);
+}
+function progress(state) {
+  $('wt').textContent = state.done ? `${state.step} (${state.done}/${state.total})` : state.step;
+  if (state.done) {
+    $('pg').max = state.total;
+    $('pg').value = state.done;
+  } else {
+    $('pg').removeAttribute('value');
+  }
+}
+async function watch(id) {
+  while (job === id) {
+    let state;
+    try {
+      state = await api(`/api/jobs/${id}`);
+    } catch (error) {
+      state = { error: error.message };
+    }
+    if (job !== id) return;
+    if (state.error) {
+      stop();
+      return fail(state.error);
+    }
+    if (state.result) {
+      result = state.result;
+      forget();
+      stage = 'review';
+      const first = toCheck()[0];
+      if (first === undefined) finish();
+      else pick(first);
+      return;
+    }
+    progress(state);
+    await new Promise(done => setTimeout(done, 600));
+  }
+}
+function forget() {
+  if (job) fetch(`/api/jobs/${job}`, { method: 'DELETE', keepalive: true }).catch(() => {});
+  job = null;
+}
+function stop() {
+  forget();
+  stage = 'start';
+  draw();
+}
+
+/* ---------- 문장 고치기 ---------- */
+const isSentence = piece => piece.number !== undefined;
+const toCheck = () => result.pieces.flatMap((p, i) => (p.check ? [i] : []));
+const order = i => toCheck().indexOf(i) + 1;
+const nextOne = () => {
+  const left = toCheck().filter(i => !result.pieces[i].done);
+  return left.find(i => i > cur) ?? left[0];
+};
+const now = piece => (piece.done === 'del' ? '' : piece.edited ?? piece.text);
+const withSource = text => text.replace(/([.!?]?)(\s*)$/, '(회사 설명)$1$2');
+const DONE = { fix: '고쳤습니다', source: '출처를 달았습니다', edit: '고쳤습니다', del: '문장을 뺐습니다', keep: '그대로 두었습니다' };
+
+function sentence(i) {
+  const piece = result.pieces[i];
+  const box = make('span', `s${i === cur ? ' on' : ''}`);
+  box.role = 'button';
+  box.tabIndex = 0;
+  box.dataset.i = i;
+  if (piece.done === 'del') {
+    box.append(make('del', '', piece.text));
+  } else if (piece.edited !== undefined) {
+    // 바뀐 곳만 빨갛게 보이도록 앞뒤의 같은 글자는 그대로 둔다.
+    const split = text => text.match(/\d[\d,.]*\d|[\s\S]/gu) ?? []; // 숫자는 쪼개지 않는다
+    const a = split(piece.text), b = split(piece.edited);
+    let head = 0, tail = 0;
+    while (head < a.length && a[head] === b[head]) head++;
+    while (tail < Math.min(a.length, b.length) - head && a.at(-1 - tail) === b.at(-1 - tail)) tail++;
+    const cut = a.slice(head, a.length - tail).join(''), add = b.slice(head, b.length - tail).join('');
+    box.append(a.slice(0, head).join(''));
+    if (cut) box.append(make('del', '', cut), ' ');
+    if (add) box.append(make('ins', '', add));
+    box.append(a.slice(a.length - tail).join(''));
+  } else {
+    for (const part of piece.parts) box.append(part.wrong && !piece.done ? make('u', '', part.text) : part.text);
+  }
+  if (piece.check) box.append(make('sup', '', order(i)));
+  return box;
+}
+function claimBox(claim) {
+  const box = make('div', 'claim');
+  const calm = ['공시와 일치', '의견'].includes(claim.verdict);
+  box.append(make('p', `k${calm ? ' calm' : ''}`, claim.verdict), make('p', 'h', claim.headline));
+  if (claim.draft && !calm) {
+    const list = make('dl');
+    list.append(make('dt', '', '초안'), make('dd', '', claim.draft));
+    if (claim.filing) list.append(make('dt', '', '공시'), make('dd', '', claim.filing));
+    box.append(list);
+  }
+  if (claim.reason) box.append(make('p', '', claim.reason));
+  if (claim.formula) box.append(make('p', 'c', claim.formula));
+  for (const note of claim.notes) box.append(make('p', 'c', note));
+  for (const source of claim.sources) box.append(sourceButton(source));
+  return box;
+}
+function card() {
+  const box = make('div', 'fix');
+  box.id = 'card';
+  const row = make('div', 'row');
+  const button = (label, action, main) => {
+    const b = make('button', main ? 'go' : 'btn', label);
+    b.type = 'button';
+    b.onclick = action;
+    row.append(b);
+  };
+  if (cur < 0) {
+    const all = toCheck().map(i => result.pieces[i]);
+    const kept = all.filter(p => p.done === 'keep').length;
+    box.classList.add('calm');
+    box.append(make('p', 'h', all.length ? '문장을 모두 확인했습니다' : '고칠 문장이 없습니다'));
+    if (all.length) box.append(make('p', '', `고친 문장 ${all.length - kept}개, 그대로 둔 문장 ${kept}개`));
+    const cost = result.cost ? `, 약 $${result.cost}` : '';
+    box.append(make('p', 'c', `${result.model}, 호출 ${result.calls}번${cost}`));
+    button('고친 초안 복사', async event => {
+      const target = event.currentTarget;
+      try {
+        await navigator.clipboard.writeText(result.pieces.map(p => (isSentence(p) ? now(p) : p.text)).join(''));
+        target.textContent = '복사했습니다';
+      } catch {
+        target.textContent = '복사하지 못했습니다';
+      }
+    }, true);
+    button('새 초안 대조', () => {
+      stage = 'start';
+      result = null;
+      shown.draft = null;
+      resetStart();
+      draw();
+    });
+    box.append(row);
+    return box;
+  }
+  const piece = result.pieces[cur];
+  const next = nextOne();
+  const move = () => (next === undefined
+    ? button('확인 마치기', finish, true)
+    : button('다음 문장 보기', () => pick(next), true));
+  const set = (done, edited) => {
+    piece.done = done;
+    piece.edited = edited;
+    editing = false;
+    drawNote();
+    $('card').querySelector('.go').focus({ preventScroll: true });
+  };
+  if (editing) {
+    box.append(make('p', 'h', '직접 고치기'));
+    const area = make('textarea');
+    area.setAttribute('aria-label', '고친 문장');
+    area.value = now(piece) || piece.text;
+    box.append(area);
+    button('이렇게 고치기', () => {
+      const text = area.value.trim();
+      if (!text) set('del');
+      else if (text === piece.text) set('keep');
+      else set('edit', text);
+    }, true);
+    button('취소', () => { editing = false; drawNote(); });
+    box.append(row);
+    return box;
+  }
+  if (piece.done) {
+    box.classList.add('calm');
+    box.append(make('p', 'h', DONE[piece.done]));
+    move();
+    button('되돌리기', () => { delete piece.done; delete piece.edited; drawNote(); });
+    box.append(row);
+    return box;
+  }
+  if (!piece.check) box.classList.add('calm');
+  if (piece.problem) {
+    box.append(make('p', 'k', '대조하지 못함'), make('p', '', piece.problem));
+  } else if (!piece.claims.length) {
+    box.append(make('p', 'h', '대조할 내용이 없는 문장입니다'));
+  }
+  for (const claim of piece.claims) box.append(claimBox(claim));
+  if (piece.unchecked.length) box.append(make('p', 'c', `대조하지 않은 숫자: ${piece.unchecked.join(', ')}`));
+  if (piece.check) {
+    const missing = piece.claims.some(c => ['공시에 근거 없음', '공시로 확인할 수 없음'].includes(c.verdict));
+    if (piece.fixed) button('공시 값으로 고치기', () => set('fix', piece.fixed), true);
+    if (missing) button('"회사 설명"이라고 출처 달기', () => set('source', withSource(piece.text)), !piece.fixed);
+    button('직접 고치기', () => { editing = true; drawNote(); $('card').querySelector('textarea').focus(); }, !piece.fixed && !missing);
+    button('문장 빼기', () => set('del'));
+    button('그대로 두기', () => set('keep'));
+  } else {
+    move();
+    button('직접 고치기', () => { editing = true; drawNote(); $('card').querySelector('textarea').focus(); });
+  }
+  box.append(row);
+  return box;
+}
+function drawNote() {
+  const left = toCheck().filter(i => !result.pieces[i].done).length;
+  $('cnt').textContent = left ? `확인할 문장 ${left}개 남음` : '모두 확인함';
+  $('nums').replaceChildren(...toCheck().map(i => {
+    const b = make('button', `${i === cur ? 'on ' : ''}${result.pieces[i].done ? 'ok' : ''}`, order(i));
+    b.setAttribute('aria-label', `${order(i)}번 문장`);
+    b.onclick = () => pick(i);
+    return b;
+  }));
+  // 초안의 줄마다 문단 하나. 카드는 보고 있는 문장이 든 문단 바로 아래에 놓는다.
+  const out = cur < 0 ? [card()] : [];
+  let line = make('p'), inside = [];
+  const close = () => {
+    if (line.childNodes.length) {
+      const text = inside.map(i => result.pieces[i].text).join(' ');
+      if (inside.length === 1 && text.length <= 40 && !/[.!?다]$/.test(text)) line.className = 'head';
+      out.push(line);
+      if (inside.includes(cur)) out.push(card());
+    }
+    line = make('p');
+    inside = [];
+  };
+  result.pieces.forEach((piece, i) => {
+    if (isSentence(piece)) {
+      inside.push(i);
+      return line.append(sentence(i));
+    }
+    piece.text.split('\n').forEach((text, k) => {
+      if (k) close();
+      if (text) line.append(text);
+    });
+  });
+  close();
+  $('note').replaceChildren(...out);
+}
+function pick(i) {
+  cur = i;
+  editing = false;
+  const claims = result.pieces[i].claims;
+  const bad = claims.filter(c => !['공시와 일치', '의견'].includes(c.verdict));
+  shown.draft = [...bad, ...claims].flatMap(c => c.sources)[0] ?? null;
+  draw();
+  $('card').scrollIntoView({ block: 'nearest' });
+}
+function finish() {
+  cur = -1;
+  editing = false;
+  shown.draft = null;
+  draw();
+  $('s-note').scrollTop = 0;
+}
+
+/* ---------- 질문 ---------- */
+const FIRST = ['3분기 영업이익률이 얼마야?', '전환사채는 얼마나 남았어?', '매출은 주로 어디서 나와?'];
+const MORE = ['누적으로는?', '작년 같은 기간에는?', '별도 기준으로는?'];
+let log = [];
+let subject = null;
+let chatTurn = 0;
+const companyName = () => $('chat-company').selectedOptions[0]?.textContent ?? '';
+
+function drawLog() {
+  const out = [make('div', 'it')];
+  out[0].append(make('p', '', `${companyName()} 공시에 대해 물어보세요.`));
+  for (const entry of log) {
+    out.push(make('div', 'me', entry.question));
+    const box = make('div', 'it');
+    out.push(box);
+    if (entry.error) box.append(make('p', '', entry.error));
+    else if (!entry.reply) box.append(make('p', '', '공시를 찾는 중입니다'));
+    else {
+      const { text, detail, formula, sources } = entry.reply;
+      box.append(make('p', 'an', text));
+      if (formula) box.append(make('p', 'c', formula));
+      if (detail) box.append(make('p', '', detail));
+      box.append(...sources.map(sourceButton));
+    }
+  }
+  const last = log.at(-1);
+  if (!last || last.reply || last.error) {
+    const box = make('div', 'sg');
+    for (const text of last?.reply?.formula ? MORE : FIRST) {
+      const b = make('button', '', text);
+      b.onclick = () => say(text);
+      box.append(b);
+    }
+    out.push(box);
+  }
+  $('log').replaceChildren(...out);
+}
+async function say(question) {
+  const last = log.at(-1);
+  if (last && !last.reply && !last.error) return;
+  const entry = { question };
+  const turn = chatTurn;
+  log.push(entry);
+  drawLog();
+  $('chat').scrollTop = $('chat').scrollHeight;
+  try {
+    const reply = await post('/api/chat', {
+      company: $('chat-company').value, model: $('model').value, question, previous: subject,
+    });
+    if (turn !== chatTurn) return;
+    entry.reply = reply;
+    subject = reply.subject;
+    if (reply.sources.length) {
+      shown.ask = reply.sources[0];
+      if (tab === 'ask') show(shown.ask);
+    }
+  } catch (error) {
+    if (turn !== chatTurn) return;
+    entry.error = error.message;
+  }
+  drawLog();
+  if (tab === 'ask') $('chat').scrollTop = $('chat').scrollHeight;
+}
+function newChat() {
+  chatTurn++;
+  log = [];
+  subject = null;
+  shown.ask = null;
+  drawLog();
+  if (tab === 'ask') show(null);
+}
+
+/* ---------- 화면 ---------- */
+function draw() {
+  const onDraft = tab === 'draft', review = stage === 'review';
+  for (const name of ['draft', 'ask']) {
+    $(`p-${name}`).hidden = name !== tab;
+    $(`t-${name}`).setAttribute('aria-selected', name === tab);
+  }
+  const alone = onDraft && !review;
+  $('right').hidden = alone;
+  $('main').className = alone ? 'one' : '';
+  $('s-start').hidden = review;
+  $('s-note').hidden = $('numbar').hidden = !review;
+  $('setup').hidden = stage === 'run';
+  $('wait').hidden = stage !== 'run';
+  if (review) drawNote();
+  if (!onDraft) drawLog();
+  if (!alone) show(shown[tab]);
+}
+function drawModel() {
+  const local = info.models.find(m => m.name === $('model').value)?.local;
+  $('hint').textContent = local
+    ? '이 PC에 설치한 모델을 씁니다. 초안은 PC 밖으로 나가지 않습니다.'
+    : '시작하면 초안 문장과 관련 공시 일부가 OpenAI로 전송됩니다. 비용은 10문장에 약 $0.003입니다.';
+  $('chat-hint').textContent = local ? '질문이 PC 밖으로 나가지 않습니다' : '질문이 OpenAI로 전송됩니다';
+}
+function go(name) {
+  tab = name;
+  history.replaceState(null, '', name === 'ask' ? '#ask' : '#draft');
+  draw();
+}
+
+$('pickf').onclick = () => $('file-in').click();
+$('file-in').onchange = event => { takeFile(event.target.files[0]); event.target.value = ''; };
+addEventListener('dragover', event => { event.preventDefault(); $('drop').classList.add('over'); });
+addEventListener('dragleave', event => { if (!event.relatedTarget) $('drop').classList.remove('over'); });
+addEventListener('drop', event => {
+  event.preventDefault();
+  $('drop').classList.remove('over');
+  if (tab === 'draft' && stage === 'start') takeFile(event.dataTransfer.files[0]);
+});
+addEventListener('pagehide', forget);
+$('run').onclick = run;
+$('stop').onclick = stop;
+$('note').onclick = event => {
+  const box = event.target.closest('.s');
+  if (box) pick(+box.dataset.i);
+};
+$('note').onkeydown = event => {
+  if ((event.key === 'Enter' || event.key === ' ') && event.target.classList.contains('s')) {
+    event.preventDefault();
+    pick(+event.target.dataset.i);
+  }
+};
+$('ask').onsubmit = event => {
+  event.preventDefault();
+  const question = $('msg').value.trim();
+  if (!question) return;
+  $('msg').value = '';
+  say(question);
+};
+$('model').onchange = drawModel;
+$('chat-company').onchange = newChat;
+$('up').onclick = () => (tab === 'draft' ? $('card') : $('log').lastChild).scrollIntoView({ block: 'center' });
+$('t-draft').onclick = () => go('draft');
+$('t-ask').onclick = () => go('ask');
+
+(async () => {
+  try {
+    info = await api('/api/start');
+  } catch (error) {
+    return fail(error.message);
+  }
+  const option = (value, text) => { const o = make('option', '', text); o.value = value; return o; };
+  for (const id of ['company', 'chat-company']) $(id).append(...info.companies.map(c => option(c.code, c.name)));
+  $('model').append(...info.models.map(m => option(m.name, m.label)));
+  $('model').value = info.model;
+  $('day').value = $('day').max = info.today;
+  drawModel();
+  if (!info.companies.length) fail('받아 둔 공시가 없습니다. 먼저 tracer sync와 tracer parse를 실행해 주세요.');
+  go(location.hash === '#ask' ? 'ask' : 'draft');
+})();

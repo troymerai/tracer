@@ -62,6 +62,39 @@ def signed(quantity: Quantity, quote: str, is_growth: bool) -> Quantity:
     return quantity
 
 
+def rewrite(text: str, quantity: Quantity, actual: int | Decimal) -> str:
+    """초안의 숫자를 공시 값으로 바꾼 글. 쓰던 단위와 자릿수를 지킨다.
+
+    "15% 감소"인데 실제로는 늘었을 때처럼 숫자만 바꿔서는 맞지 않으면 빈 글을 준다.
+    """
+    parts = list(_PART.finditer(text))
+    if not parts:
+        return ""
+    in_words = quantity.value < 0 and not re.match(r"^[^\d]*[△▲\-−]", text.strip())
+    if in_words and actual > 0:
+        return ""
+    step = quantity.step
+    left = (abs(Decimal(actual)) / step).quantize(Decimal(1), ROUND_HALF_UP) * step
+    if actual and not left:  # 1,540만 원을 "0억 원"이라고 쓰게 되는 경우
+        return ""
+    body = ""
+    for i, part in enumerate(parts):
+        size = _SCALES[part.group(2) or ""]
+        if part is parts[-1]:
+            decimals = len(part.group(1).partition(".")[2])
+            number = f"{left / size:,.{decimals}f}"
+        else:
+            count, left = divmod(left, size)
+            if not count and not body:
+                continue
+            number = f"{count:,.0f}"
+        # 숫자 뒤의 단위와 띄어쓰기는 초안 그대로 둔다.
+        end = parts[i + 1].start() if i + 1 < len(parts) else len(text)
+        body += number + text[part.end(1) : end]
+    head = re.sub(r"[△▲\-−]\s*$", "", text[: parts[0].start()])
+    return head + ("-" if actual < 0 and not in_words else "") + body
+
+
 def matches(quantity: Quantity, actual: int | Decimal) -> bool:
     steps = Decimal(actual) / quantity.step
     return steps.quantize(Decimal(1), ROUND_HALF_UP) * quantity.step == quantity.value

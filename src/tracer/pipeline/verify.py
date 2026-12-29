@@ -5,13 +5,14 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from tracer.drafts.sentences import Sentence, split_sentences
-from tracer.facts.calc import Calculator, Period, parse_period
+from tracer.facts.calc import Answer, Calculator, Period, parse_period
 from tracer.facts.compare import (
     TURNS,
     Target,
     compare_quantity,
     compare_turn,
     parse_quantity,
+    rewrite,
     signed,
 )
 from tracer.llm.client import LLMClient, LLMError, LLMUnavailable
@@ -19,8 +20,8 @@ from tracer.llm.schemas import Claim, ClaimList, Judgement
 from tracer.pipeline.verdict import OPINION, UNKNOWN, Findings, decide
 from tracer.retrieval.search import Chunk, Searcher, expand_query
 
-CLAIM_PROMPT = "claims_v1"
-JUDGE_PROMPT = "judge_v2"
+CLAIM_PROMPT = "claims_v2"
+JUDGE_PROMPT = "judge_v3"
 TOP = 5
 
 # 3년치 공시만으로는 확인할 수 없는 말
@@ -42,6 +43,9 @@ class ClaimResult:
     cause: str = ""
     reason: str = ""
     notes: tuple[str, ...] = ()
+    value: str = ""  # 초안에 적힌 값
+    fixed: str = ""  # 공시 값으로 바꾼 것. 숫자만 바꿔서 맞을 때만 채운다
+    answer: Answer | None = None
 
 
 @dataclass
@@ -110,6 +114,7 @@ class Verifier:
 
     def _number(self, claim: Claim, first_period: Period | None) -> ClaimResult:
         notes = []
+        fixed = ""
         period = parse_period(claim.period) if claim.period else first_period
         if period is None:
             return _unknown(claim, "어느 기간의 숫자인지 알 수 없습니다")
@@ -130,6 +135,10 @@ class Verifier:
                 return _unknown(claim, "원이나 %가 아닌 숫자입니다")
             quantity = signed(quantity, claim.quote, claim.metric == "증가율")
             compared = compare_quantity(self.calc, target, quantity)
+            growing = claim.metric == "증가율" and quantity.value > 0
+            # "8% 늘었다"인데 실제로는 줄었으면 숫자만 바꿔서는 안 된다.
+            if compared.result == "다름" and not (growing and compared.answer.value < 0):
+                fixed = rewrite(claim.value, quantity, compared.answer.value)
         answer = compared.answer
         unknown = compared.reason if compared.result == "확인 불가" else ""
         return ClaimResult(
@@ -141,6 +150,9 @@ class Verifier:
             cause=compared.cause,
             reason=compared.reason,
             notes=(*notes, *(answer.notes if answer else ())),
+            value=claim.value,
+            fixed=fixed,
+            answer=answer,
         )
 
     def _fact(self, claim: Claim, text: str) -> ClaimResult:
@@ -205,12 +217,14 @@ def check_claims(answer: ClaimList, text: str, context: list[str]) -> str:
             return f"value가 문장에 없음: {claim.value}"
         if claim.period:
             try:
-                year = parse_period(claim.period).year
+                period = parse_period(claim.period)
             except ValueError:
                 return f"period 형식이 다름: {claim.period}"
             # "전년"처럼 풀어 쓴 해는 한 해 차이까지 받아들인다.
-            if not any(abs(year - int(y)) <= 1 for y in years):
+            if not any(abs(period.year - int(y)) <= 1 for y in years):
                 return f"period의 해를 문장과 참고에서 찾을 수 없음: {claim.period}"
+            if "누적" in claim.quote and not period.cumulative:
+                return f"누적이라고 적혀 있으므로 period는 {claim.period}누적이어야 함"
     return ""
 
 

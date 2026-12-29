@@ -190,6 +190,37 @@ class Repo:
         ).fetchall()
         return groups + [[Filing(no, name, day, bool(gone))] for no, name, day, gone in alone]
 
+    def latest_period(self, stock_code: str, as_of: str) -> str | None:
+        """작성일까지 나온 정기보고서 중 가장 최근 기간. 2026.09"""
+        row = self.db.execute(
+            "SELECT MAX(period) FROM filing WHERE stock_code = ? AND rcept_date <= ?"
+            " AND kind IS NOT NULL AND withdrawn = 0"
+            " AND rcept_no IN (SELECT rcept_no FROM fact)",
+            (stock_code, as_of),
+        ).fetchone()
+        return row[0]
+
+    def span_place(self, span_id: str) -> tuple[str, str, str, str] | None:
+        """(접수번호, 보고서명, 접수일, 목차)"""
+        return self.db.execute(
+            "SELECT rcept_no, report_name, rcept_date, toc_path"
+            " FROM span JOIN filing USING (rcept_no) WHERE span_id = ?",
+            (span_id,),
+        ).fetchone()
+
+    def filing_name(self, rcept_no: str) -> tuple[str, str]:
+        """(보고서명, 접수일)"""
+        return self.db.execute(
+            "SELECT report_name, rcept_date FROM filing WHERE rcept_no = ?", (rcept_no,)
+        ).fetchone()
+
+    def stock_codes(self) -> list[str]:
+        """원문까지 나눠 둔 회사."""
+        rows = self.db.execute(
+            "SELECT DISTINCT stock_code FROM filing JOIN parse_run USING (rcept_no) ORDER BY 1"
+        )
+        return [code for (code,) in rows]
+
     def blocks(self, rcept_no: str) -> list[tuple[str, str, str, str, str | None]]:
         """본문의 문단과 표를 문서 순서대로 준다. 첨부 감사보고서는 주석과 겹쳐 뺀다."""
         return self.db.execute(

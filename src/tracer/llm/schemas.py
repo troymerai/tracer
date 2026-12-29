@@ -33,3 +33,12 @@ class Judgement(Strict):
     label: Literal["지지", "모순", "불충분"]
     evidence: list[str]  # E1, E2
     reason: str
+
+
+class Question(Strict):
+    kind: Literal["수치", "서술", "투자 의견", "다른 회사", "불분명"]
+    item: Item | None
+    metric: Literal["금액", "증가율", "비율"] | None
+    period: str | None
+    basis: Literal["연결", "별도"] | None
+    search: str | None
