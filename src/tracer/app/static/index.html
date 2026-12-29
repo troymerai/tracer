@@ -23,9 +23,14 @@
         <h1>초안에서 공시와 다른 문장을 찾습니다</h1>
         <div id="setup">
           <div class="f">
-            <label>회사<select id="company"></select></label>
+            <div class="combo">
+              <label for="company">회사</label>
+              <input id="company" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="company-list" placeholder="회사명이나 종목코드" autocomplete="off" spellcheck="false">
+              <div class="found" id="company-list" role="listbox" aria-label="회사" hidden></div>
+            </div>
             <label>초안 작성일<input type="date" id="day"></label>
           </div>
+          <div class="got" id="company-state" role="status" hidden></div>
           <label for="pickf">초안 파일</label>
           <div id="drop">
             <p><b id="fn">파일을 여기에 끌어다 놓으세요</b><span id="fi">Word(docx), 한글(hwp, hwpx), PDF, 텍스트(txt)</span></p>
@@ -47,9 +52,17 @@
       <div class="scr" id="s-note" hidden><article class="paper" id="note"></article></div>
     </section>
     <section id="p-ask" class="pane" role="tabpanel" aria-labelledby="t-ask" hidden>
-      <div class="cap"><label class="pick">회사 <select id="chat-company"></select></label><span id="chat-hint"></span></div>
+      <div class="cap">
+        <div class="combo pick">
+          <label for="chat-company">회사</label>
+          <input id="chat-company" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="chat-company-list" placeholder="회사명이나 종목코드" autocomplete="off" spellcheck="false">
+          <div class="found" id="chat-company-list" role="listbox" aria-label="회사" hidden></div>
+        </div>
+        <span id="chat-hint"></span>
+        <div class="got" id="chat-company-state" role="status" hidden></div>
+      </div>
       <div class="scr" id="chat"><div id="log" aria-live="polite"></div></div>
-      <form id="ask"><input id="msg" aria-label="질문" placeholder="예: 3분기 영업이익률이 얼마야?" autocomplete="off" maxlength="500"><button class="go">보내기</button></form>
+      <form id="ask"><input id="msg" aria-label="질문" placeholder="예: 3분기 영업이익률이 얼마야?" autocomplete="off" maxlength="500"><button class="go" id="send">보내기</button></form>
     </section>
   </div>
   <div class="pane" id="right" hidden>

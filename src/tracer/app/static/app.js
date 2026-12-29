@@ -156,15 +156,16 @@ async function run() {
   fail('');
   if (!$('txt').value.trim()) return fail('초안을 올리거나 붙여넣어 주세요.');
   if (!$('day').value) return fail('초안 작성일을 골라 주세요.');
+  if (!usable()) return fail('회사를 먼저 골라 주세요.');
   $('run').disabled = true;
   try {
     job = (await post('/api/verifications', {
-      company: $('company').value, as_of: $('day').value, model: $('model').value, text: $('txt').value,
+      company: company.code, as_of: $('day').value, model: $('model').value, text: $('txt').value,
     })).id;
   } catch (error) {
     return fail(error.message);
   } finally {
-    $('run').disabled = false;
+    drawCompany();
   }
   stage = 'run';
   progress({ step: '공시를 읽는 중입니다', done: 0, total: 1 });
@@ -423,11 +424,11 @@ const MORE = ['누적으로는?', '작년 같은 기간에는?', '별도 기준�
 let log = [];
 let subject = null;
 let chatTurn = 0;
-const companyName = () => $('chat-company').selectedOptions[0]?.textContent ?? '';
 
 function drawLog() {
   const out = [make('div', 'it')];
-  out[0].append(make('p', '', `${companyName()} 공시에 대해 물어보세요.`));
+  out[0].append(make('p', '', !company ? '위에서 회사를 먼저 골라 주세요.'
+    : usable() ? `${company.name} 공시에 대해 물어보세요.` : '공시를 다 받으면 물어볼 수 있습니다.'));
   for (const entry of log) {
     out.push(make('div', 'me', entry.question));
     const box = make('div', 'it');
@@ -443,7 +444,7 @@ function drawLog() {
     }
   }
   const last = log.at(-1);
-  if (!last || last.reply || last.error) {
+  if (usable() && (!last || last.reply || last.error)) {
     const box = make('div', 'sg');
     for (const text of last?.reply?.formula ? MORE : FIRST) {
       const b = make('button', '', text);
@@ -456,7 +457,7 @@ function drawLog() {
 }
 async function say(question) {
   const last = log.at(-1);
-  if (last && !last.reply && !last.error) return;
+  if (!usable() || (last && !last.reply && !last.error)) return;
   const entry = { question };
   const turn = chatTurn;
   log.push(entry);
@@ -464,7 +465,7 @@ async function say(question) {
   $('chat').scrollTop = $('chat').scrollHeight;
   try {
     const reply = await post('/api/chat', {
-      company: $('chat-company').value, model: $('model').value, question, previous: subject,
+      company: company.code, model: $('model').value, question, previous: subject,
     });
     if (turn !== chatTurn) return;
     entry.reply = reply;
@@ -487,6 +488,202 @@ function newChat() {
   shown.ask = null;
   drawLog();
   if (tab === 'ask') show(null);
+}
+
+/* ---------- 회사 고르기와 공시 받기 ---------- */
+let company = null; // 고른 회사 {code, name, ready, checked, problem}
+let fetching = null; // 서버가 알려 준 받기 상태
+const isMine = () => fetching && company && fetching.code === company.code;
+const usable = () => Boolean(company?.ready && !(isMine() && fetching.running));
+
+function picker(id) {
+  const input = $(id), list = $(`${id}-list`);
+  let found = [], at = -1, turn = 0, timer = 0;
+  const fill = () => { input.value = company ? `${company.name} (${company.code})` : ''; };
+  const close = () => {
+    turn++;
+    clearTimeout(timer);
+    list.hidden = true;
+    input.setAttribute('aria-expanded', 'false');
+    input.removeAttribute('aria-activedescendant');
+  };
+  const mark = next => {
+    list.children[at]?.setAttribute('aria-selected', 'false');
+    at = next;
+    const row = found.length ? list.children[at] : null;
+    if (!row) return input.removeAttribute('aria-activedescendant');
+    row.setAttribute('aria-selected', 'true');
+    row.scrollIntoView({ block: 'nearest' });
+    input.setAttribute('aria-activedescendant', row.id);
+  };
+  const open = (companies, note) => {
+    found = companies;
+    at = -1;
+    list.replaceChildren(...found.map((c, i) => {
+      const row = make('div');
+      row.role = 'option';
+      row.id = `${id}-${i}`;
+      row.setAttribute('aria-selected', 'false');
+      row.append(make('b', '', c.name), make('span', '', c.code));
+      row.append(make('i', '', c.ready ? '받아 둠' : c.old ? '예전 회사일 수 있음' : ''));
+      row.onmousedown = event => event.preventDefault(); // 누르는 동안 목록이 닫히지 않게 한다
+      row.onclick = () => take(c);
+      return row;
+    }));
+    if (note) list.append(make('p', '', note));
+    list.hidden = !list.childNodes.length;
+    input.setAttribute('aria-expanded', String(!list.hidden));
+  };
+  const take = c => {
+    close();
+    choose(c);
+    fill();
+    input.select(); // 바로 다른 이름을 치면 바뀌게 한다
+  };
+  const mine = () => open(info.companies.map(c => ({ ...c, ready: true })), '다른 회사는 이름이나 종목코드로 찾으세요.');
+  const look = async () => {
+    const query = input.value.replace(/[ㄱ-ㅎㅏ-ㅣ]+$/, '').trim(); // 아직 덜 친 글자
+    const now = ++turn;
+    if (!query) return mine();
+    const slow = setTimeout(() => { if (now === turn) open([], '찾는 중입니다.'); }, 400);
+    try {
+      const companies = await api(`/api/companies?q=${encodeURIComponent(query)}`);
+      if (now !== turn) return;
+      open(companies, companies.length ? '' : '찾는 상장사가 없습니다. 종목코드 6자리로도 찾아보세요.');
+      if (companies.length) mark(0);
+    } catch (error) {
+      if (now === turn) open([], error.message);
+    } finally {
+      clearTimeout(slow);
+    }
+  };
+  input.onfocus = mine;
+  input.onclick = () => {
+    if (company && input.value.endsWith(`(${company.code})`)) input.select();
+    if (list.hidden) mine();
+  };
+  input.onblur = () => { close(); fill(); };
+  input.oninput = () => { clearTimeout(timer); timer = setTimeout(look, 200); };
+  input.onkeydown = event => {
+    if (event.isComposing) return;
+    if (event.key === 'Escape') return close();
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      if (list.hidden) return mine();
+      if (found.length) mark((at + (event.key === 'ArrowDown' ? 1 : at < 0 ? 0 : -1) + found.length) % found.length);
+    } else if (event.key === 'Enter') {
+      event.preventDefault();
+      if (!list.hidden && found[at]) take(found[at]);
+    }
+  };
+}
+function choose(picked) {
+  const known = info.companies.find(c => c.code === picked.code);
+  if (company?.code !== picked.code) {
+    company = { code: picked.code, name: picked.name, ready: Boolean(known), checked: known?.checked };
+    localStorage.setItem('company', picked.code);
+    newChat();
+  }
+  // 오늘 이미 확인한 회사는 다시 묻지 않는다. 버튼으로는 언제든 확인할 수 있다.
+  const today = new Date().toLocaleDateString('sv');
+  if (company.ready && company.checked?.slice(0, 10) === today) drawCompany();
+  else fetchCompany();
+}
+async function fetchCompany() {
+  const wanted = company;
+  delete wanted.problem;
+  try {
+    fetching = await api(`/api/companies/${wanted.code}/fetch`, { method: 'POST' });
+  } catch (error) {
+    wanted.problem = error.message;
+  }
+  drawCompany();
+  if (fetching?.running) watchFetch();
+}
+let watching = false;
+async function watchFetch() {
+  if (watching) return;
+  watching = true;
+  while (fetching?.running) {
+    await new Promise(done => setTimeout(done, 700));
+    try {
+      fetching = await api('/api/fetch');
+    } catch (error) {
+      fetching = { ...fetching, running: false, error: error.message, can_retry: true };
+    }
+    drawCompany();
+  }
+  watching = false;
+  if (!fetching.message) return;
+  try {
+    info.companies = (await api('/api/start')).companies;
+  } catch {
+    return;
+  }
+  const known = info.companies.find(c => c.code === company?.code);
+  if (known) Object.assign(company, { ready: true, checked: known.checked });
+  drawCompany();
+}
+function companyState() {
+  const box = [];
+  const button = (label, action) => {
+    const b = make('button', 'btn sm', label);
+    b.type = 'button';
+    b.onclick = action;
+    return b;
+  };
+  const again = label => button(label, fetchCompany);
+  const state = isMine() ? fetching : null;
+  if (state?.running) {
+    const bar = make('progress');
+    if (state.total) {
+      bar.max = state.total;
+      bar.value = state.done;
+    }
+    box.push(make('b', '', state.total ? `${state.step} (${state.done}/${state.total})` : state.step), bar);
+    if (state.first) box.push(make('p', '', FIRST_TIME));
+    box.push(button('그만두기', async () => {
+      await api('/api/fetch', { method: 'DELETE' }).catch(() => {});
+    }));
+    return box;
+  }
+  const problem = company.problem || state?.error;
+  if (problem) {
+    box.push(make('p', 'bad', problem));
+    if (company.ready) box.push(make('p', '', '예전에 받아 둔 공시로는 대조하고 물어볼 수 있습니다.'));
+    if (company.problem || state.can_retry) box.push(again(company.ready || company.problem ? '다시 시도' : '이어서 받기'));
+    return box;
+  }
+  if (!company.ready) return box;
+  const at = company.checked ? `${company.checked.slice(0, 16).replace('T', ' ').replaceAll('-', '.')}에 확인했습니다.` : '';
+  box.push(make('p', '', [state?.message, at].filter(Boolean).join(' ')));
+  for (const note of state?.notes ?? []) box.push(make('p', '', note));
+  box.push(again('새 공시 확인'));
+  return box;
+}
+const FIRST_TIME = '처음 고른 회사라 최근 3년 공시를 모두 받습니다. Tracer를 켜 둔 명령 창만 닫지 않으면 브라우저를 닫아도 계속 받습니다.';
+function drawCompany() {
+  for (const id of ['company', 'chat-company']) {
+    const box = $(`${id}-state`);
+    box.replaceChildren(...(company ? companyState() : []));
+    box.hidden = !box.childNodes.length;
+    if (document.activeElement !== $(id)) $(id).value = company ? `${company.name} (${company.code})` : '';
+  }
+  const off = !usable();
+  if ($('msg').disabled !== off) drawLog();
+  $('run').disabled = $('send').disabled = $('msg').disabled = off;
+}
+function resumeCompany() {
+  fetching = info.fetch;
+  const code = fetching?.running ? fetching.code : localStorage.getItem('company');
+  const known = info.companies.find(c => c.code === code);
+  if (fetching?.running && !known) {
+    company = { code, name: fetching.name, ready: false };
+    watchFetch();
+  } else if (known) {
+    choose(known);
+  }
+  drawCompany();
 }
 
 /* ---------- 화면 ---------- */
@@ -550,7 +747,6 @@ $('ask').onsubmit = event => {
   say(question);
 };
 $('model').onchange = drawModel;
-$('chat-company').onchange = newChat;
 $('up').onclick = () => (tab === 'draft' ? $('card') : $('log').lastChild).scrollIntoView({ block: 'center' });
 $('t-draft').onclick = () => go('draft');
 $('t-ask').onclick = () => go('ask');
@@ -562,11 +758,11 @@ $('t-ask').onclick = () => go('ask');
     return fail(error.message);
   }
   const option = (value, text) => { const o = make('option', '', text); o.value = value; return o; };
-  for (const id of ['company', 'chat-company']) $(id).append(...info.companies.map(c => option(c.code, c.name)));
   $('model').append(...info.models.map(m => option(m.name, m.label)));
   $('model').value = info.model;
   $('day').value = $('day').max = info.today;
   drawModel();
-  if (!info.companies.length) fail('받아 둔 공시가 없습니다. 먼저 tracer sync와 tracer parse를 실행해 주세요.');
+  for (const id of ['company', 'chat-company']) picker(id);
+  resumeCompany();
   go(location.hash === '#ask' ? 'ask' : 'draft');
 })();

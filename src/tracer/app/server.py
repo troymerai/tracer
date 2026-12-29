@@ -17,13 +17,16 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from tracer.app import views
+from tracer.app.fetching import Busy, Fetcher, connect_dart
 from tracer.chat.answer import Company, Subject, ask
 from tracer.config import DATA_DIR, ConfigError
+from tracer.dart_core.client import DartError
 from tracer.drafts.extract import MAX_BYTES, DraftError, extract_text
 from tracer.drafts.sentences import split_sentences
 from tracer.facts.calc import Calculator
 from tracer.llm.client import LLMClient, LLMError, LLMUnavailable
 from tracer.llm.models import CHOICES, choose, connect
+from tracer.pipeline.fetch import explain
 from tracer.pipeline.verify import SentenceResult, Verifier
 from tracer.retrieval.search import Searcher, load_chunks
 from tracer.store.repo import Repo
@@ -81,6 +84,12 @@ class Library:
             names[code] = folder.name.partition("_")[2] if folder else code
         return names
 
+    def forget(self, stock_code: str) -> None:
+        """새 공시를 받았으니 예전에 나눈 낱말은 버린다."""
+        with self._lock:
+            for key in [k for k in self._searchers if k[0] == stock_code]:
+                del self._searchers[key]
+
     def searcher(self, repo: Repo, stock_code: str, as_of: str) -> Searcher:
         key = (stock_code, as_of)
         with self._lock:
@@ -92,10 +101,13 @@ class Library:
             return self._searchers[key]
 
 
-def create_app(data_dir: Path = DATA_DIR, connect_model=connect) -> FastAPI:
+def create_app(
+    data_dir: Path = DATA_DIR, connect_model=connect, connect_dart=connect_dart
+) -> FastAPI:
     app = FastAPI(title="Tracer", docs_url=None, redoc_url=None, openapi_url=None)
     library = Library(data_dir)
     jobs: OrderedDict[str, Job] = OrderedDict()
+    fetcher = Fetcher(data_dir, library.repo, connect_dart, library.forget)
 
     @app.middleware("http")
     async def only_this_pc(request: Request, call_next):
@@ -120,21 +132,71 @@ def create_app(data_dir: Path = DATA_DIR, connect_model=connect) -> FastAPI:
     async def say_why(request: Request, error: Exception):
         return JSONResponse({"detail": str(error)}, 400)
 
+    @app.exception_handler(DartError)
+    async def say_why_dart(request: Request, error: DartError):
+        return JSONResponse({"detail": explain(error)}, 502)
+
+    @app.exception_handler(Busy)
+    async def say_busy(request: Request, error: Busy):
+        return JSONResponse({"detail": str(error)}, 409)
+
     @app.get("/api/start")
     def start() -> dict:
         repo = library.repo()
         try:
             companies = library.companies(repo)
+            checked = repo.fetched()
         finally:
             repo.close()
         return {
-            "companies": [{"code": c, "name": n} for c, n in companies.items()],
+            "companies": [
+                {"code": c, "name": n, "checked": checked.get(c)} for c, n in companies.items()
+            ],
+            "fetch": fetcher.current.view() if fetcher.current else None,
             "models": [
                 {"name": c.name, "label": c.label, "local": c.local} for c in CHOICES.values()
             ],
             "model": choose().name,
             "today": f"{date.today():%Y-%m-%d}",
         }
+
+    @app.get("/api/companies")
+    def search(q: str) -> list[dict]:
+        repo = library.repo()
+        try:
+            found = fetcher.search(repo, q[:50])
+            ready = library.companies(repo)
+        finally:
+            repo.close()
+        return [
+            {
+                "code": c.stock_code, "name": c.name,
+                "ready": c.stock_code in ready, "old": c.is_old,
+            }
+            for c in found
+        ]
+
+    @app.post("/api/companies/{code}/fetch")
+    def fetch(code: str) -> dict:
+        repo = library.repo()
+        try:
+            company = fetcher.find(repo, code)
+            if not company:
+                raise HTTPException(404, "상장사 목록에 없는 종목코드입니다.")
+            first = code not in library.companies(repo)
+        finally:
+            repo.close()
+        return fetcher.start(company, first).view()
+
+    @app.get("/api/fetch")
+    def fetch_state() -> dict:
+        return fetcher.current.view() if fetcher.current else {}
+
+    @app.delete("/api/fetch")
+    def stop_fetch() -> dict:
+        if fetcher.current:
+            fetcher.current.stop.set()
+        return {}
 
     @app.post("/api/drafts/extract")
     async def extract(request: Request) -> dict:
