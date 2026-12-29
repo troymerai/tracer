@@ -8,6 +8,12 @@ CREATE TABLE IF NOT EXISTS company (
     fiscal_month INTEGER NOT NULL       -- 결산월
 );
 
+-- 화면에서 회사를 고르면 공시를 받는다. finished_at이 비어 있으면 처음 받다가 멈춘 것이다.
+CREATE TABLE IF NOT EXISTS fetch (
+    stock_code  TEXT PRIMARY KEY,
+    finished_at TEXT                    -- 마지막으로 끝까지 받은 시각
+);
+
 CREATE TABLE IF NOT EXISTS filing (
     rcept_no         TEXT PRIMARY KEY,
     corp_code        TEXT NOT NULL,

@@ -5,7 +5,7 @@ tracer parse 259630                        받은 공시를 문단, 표, 수치�
 tracer unread 259630                       읽지 못한 표 목록
 tracer show 259630 영업이익률 2026년3분기    수치 조회
 tracer verify 259630 초안.docx              초안 대조
-tracer app                                 브라우저 화면
+tracer app                                 브라우저 화면. 회사를 고르면 공시도 받는다
 tracer label                               라벨 검수 화면
 """
 
@@ -18,7 +18,8 @@ from pathlib import Path
 
 from tracer.config import DATA_DIR, ConfigError, load_api_key
 from tracer.dart_core.client import DartClient, DartError
-from tracer.dart_core.sync import CompanyNotFound, sync_company
+from tracer.dart_core.companies import CompanyNotFound, find_company
+from tracer.dart_core.sync import Unsupported, sync_company
 from tracer.facts.calc import RATIOS, Answer, Calculator, NotFound, parse_period
 from tracer.facts.compare import Target, look_up
 from tracer.pipeline.ingest import ingest_company
@@ -232,9 +233,13 @@ def run_sync(args) -> int:
     repo = Repo(DATA_DIR / "tracer.db")
     client = DartClient(key, on_call=repo.log_call)
     try:
-        result = sync_company(client, DATA_DIR, args.company, args.years, report=print)
+        company = find_company(client, DATA_DIR, args.company)
+        result = sync_company(client, DATA_DIR, company, args.years, report=print)
         repo.save_filings(result.items)
-    except (DartError, CompanyNotFound) as error:
+    except (CompanyNotFound, Unsupported) as error:
+        print(error, file=sys.stderr)
+        return 1
+    except DartError as error:
         print(f"멈췄습니다. {error}", file=sys.stderr)
         print("다시 실행하면 이미 받은 것은 건너뛰고 이어서 받습니다.", file=sys.stderr)
         return 1

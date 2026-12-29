@@ -11,7 +11,8 @@ import pytest
 
 from tracer.config import ConfigError, load_api_key
 from tracer.dart_core.client import DartClient, DartError
-from tracer.dart_core.sync import CompanyNotFound, sync_company
+from tracer.dart_core.companies import CompanyNotFound, find_company
+from tracer.dart_core.sync import Unsupported, sync_company
 from tracer.dart_core.versions import parse_report_name
 from tracer.store.repo import Repo
 
@@ -53,7 +54,11 @@ class FakeDart:
             filing("20260731000001", "[기재정정]사업보고서 (2025.12)"),
         ]
         self.material = [filing("20260501000001", "주요사항보고서(전환사채권발행결정)")]
-        self.fiscal_month = "12"
+        self.company = {
+            "status": "000", "corp_code": "00000001", "corp_name": "시험회사",
+            "stock_name": "시험회사", "acc_mt": "12", "induty_code": "26110",
+        }
+        self.currency = "KRW"
         self.requests: list[tuple[str, dict]] = []
         self.fail_on: str | None = None
 
@@ -70,7 +75,7 @@ class FakeDart:
         if endpoint == "corpCode.xml":
             return httpx.Response(200, content=make_zip("CORPCODE.xml", CORP_XML))
         if endpoint == "company.json":
-            return httpx.Response(200, json={"status": "000", "corp_name": "시험회사", "acc_mt": self.fiscal_month})
+            return httpx.Response(200, json=self.company)
         if endpoint == "list.json":
             rows = self.periodic if params["pblntf_ty"] == "A" else self.material
             page = int(params["page_no"])  # 한 쪽에 한 건씩 줘서 쪽 넘김을 시험한다
@@ -85,7 +90,13 @@ class FakeDart:
         if endpoint == "fnlttSinglAcntAll.json":
             if params["fs_div"] == "OFS":
                 return httpx.Response(200, json={"status": "013", "message": "없음"})
-            rows = [{"rcept_no": self.periodic[-1]["rcept_no"]}]
+            rows = [
+                {
+                    "rcept_no": self.periodic[-1]["rcept_no"], "sj_div": "BS",
+                    "account_id": "ifrs-full_Assets", "thstrm_amount": "1",
+                    "currency": self.currency, "reprt_code": params["reprt_code"],
+                }
+            ]
             return httpx.Response(200, json={"status": "000", "list": rows})
         raise AssertionError(endpoint)
 
@@ -107,7 +118,8 @@ def run(dart, tmp_path):
             transport=httpx.MockTransport(dart),
             sleep=lambda seconds: None,
         )
-        result = sync_company(client, tmp_path, query, today=TODAY)
+        company = find_company(client, tmp_path, query)
+        result = sync_company(client, tmp_path, company, today=TODAY)
         repo.save_filings(result.items)
         return result
 
@@ -199,7 +211,7 @@ def test_company_name_must_be_unique(run):
 
 def test_other_fiscal_month_asks_with_its_own_quarter(dart, run):
     """3월 결산이면 12월에 끝나는 분기보고서가 3분기다. 사업연도는 보고서명의 해로 묻는다."""
-    dart.fiscal_month = "03"
+    dart.company["acc_mt"] = "03"
     dart.periodic = [
         filing("20260213000001", "분기보고서 (2025.12)"),
         filing("20260611000001", "사업보고서 (2026.03)"),

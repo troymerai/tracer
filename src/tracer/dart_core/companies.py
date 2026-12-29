@@ -1,0 +1,134 @@
+"""상장사 찾기. 오픈다트의 회사 고유번호 목록에서 이름이나 종목코드로 고른다."""
+
+import re
+import time
+import zipfile
+from dataclasses import dataclass
+from pathlib import Path
+
+from lxml import etree
+
+from tracer.dart_core.client import DartClient
+from tracer.dart_core.files import write_atomic
+
+DAY = 24 * 60 * 60
+# 상장폐지된 회사도 목록에 남아 있다. 오래 고치지 않은 이름은 뒤에 놓는다.
+OLD = "20180101"
+# LG와 엘지, HD현대와 에이치디현대를 같은 이름으로 본다.
+LETTERS = dict(
+    zip(
+        "abcdefghijklmnopqrstuvwxyz",
+        "에이 비 씨 디 이 에프 지 에이치 아이 제이 케이 엘 엠 엔 오 피 큐 알 에스 티 유 브이"
+        " 더블유 엑스 와이 제트".split(),
+        strict=True,
+    )
+)
+
+
+class CompanyNotFound(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class Company:
+    corp_code: str
+    name: str
+    stock_code: str
+    english: str = ""
+    modified: str = ""  # 오픈다트가 회사 정보를 고친 날
+
+    @property
+    def is_old(self) -> bool:
+        return self.modified < OLD
+
+
+class CompanyList:
+    def __init__(self, data_dir: Path):
+        self._path = data_dir / "corp_code.zip"
+        self._loaded: tuple[float, list[Company]] = (0.0, [])
+
+    def older_than(self, days: float) -> bool:
+        return not self._path.exists() or time.time() - self._path.stat().st_mtime > days * DAY
+
+    def refresh(self, client: DartClient) -> None:
+        write_atomic(self._path, client.get_zip("corpCode.xml"))
+
+    def all(self) -> list[Company]:
+        stamp = self._path.stat().st_mtime
+        if self._loaded[0] != stamp:
+            self._loaded = (stamp, _read(self._path))
+        return self._loaded[1]
+
+    def get(self, stock_code: str) -> Company | None:
+        return next((c for c in self.all() if c.stock_code == stock_code), None)
+
+    def search(self, query: str, limit: int = 20) -> list[Company]:
+        """이름이 똑같은 회사, 앞이 같은 회사, 들어 있는 회사 순서로 준다."""
+        if not _plain(query):
+            return []
+        found = []
+        for company in self.all():
+            rank = _rank(query, company)
+            if rank is not None:
+                found.append((rank, company.is_old, len(company.name), company.name, company))
+        return [row[-1] for row in sorted(found, key=lambda row: row[:4])[:limit]]
+
+
+def find_company(client: DartClient, data_dir: Path, query: str) -> Company:
+    """종목코드나 정확한 회사명으로 한 곳을 찾는다. 못 찾으면 목록을 새로 받아 한 번 더 본다."""
+    companies = CompanyList(data_dir)
+    query = query.strip()
+    found = []
+    for attempt in range(2):
+        if attempt or companies.older_than(float("inf")):
+            companies.refresh(client)
+        found = [c for c in companies.all() if query in (c.stock_code, c.name)]
+        if found:
+            break
+    if not found:
+        raise CompanyNotFound(f"'{query}'에 맞는 상장사가 없습니다.")
+    if len(found) > 1:
+        names = ", ".join(f"{c.name}({c.stock_code})" for c in found)
+        raise CompanyNotFound(f"여러 회사가 있습니다. 종목코드로 골라 주세요: {names}")
+    return found[0]
+
+
+def _read(path: Path) -> list[Company]:
+    with zipfile.ZipFile(path) as archive:
+        root = etree.fromstring(archive.read(archive.namelist()[0]))
+    companies = []
+    for row in root.iter("list"):
+        code, name, stock, english, modified = (
+            (row.findtext(tag) or "").strip()
+            for tag in ("corp_code", "corp_name", "stock_code", "corp_eng_name", "modify_date")
+        )
+        if stock:
+            companies.append(Company(code, name, stock, english, modified))
+    return companies
+
+
+def _plain(text: str) -> str:
+    return re.sub(r"\(주\)|㈜|주식회사|[\s.,&()'-]", "", text).casefold()
+
+
+def _sound(text: str) -> str:
+    return "".join(LETTERS.get(letter, letter) for letter in text)
+
+
+def _rank(query: str, company: Company) -> int | None:
+    typed, plain = _plain(query), _plain(company.name)
+    wanted, name, code = _sound(typed), _sound(plain), company.stock_code.casefold()
+    if wanted == name or typed == code:
+        return 0
+    if name.startswith(wanted) or code.startswith(typed):
+        return 1
+    if wanted in name:
+        return 2
+    if len(typed) >= 3 and _plain(company.english).startswith(typed):
+        return 3
+    # 현대차로 현대자동차를, 삼전으로 삼성전자를 찾는다.
+    if len(typed) >= 2 and plain[0] == typed[0]:
+        letters = iter(plain)
+        if all(letter in letters for letter in typed):
+            return 4
+    return None

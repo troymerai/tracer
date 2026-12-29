@@ -1,6 +1,7 @@
 """보고서명 해석, 정정본 묶기, 작성일 기준 보고서 고르기."""
 
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 REPORT_KINDS = ("사업보고서", "반기보고서", "분기보고서")
@@ -52,6 +53,22 @@ def parse_report_name(name: str) -> ReportName:
         year=int(period.group(1)) if period else None,
         month=int(period.group(2)) if period else None,
     )
+
+
+def fiscal_month_of(names: Iterable[ReportName], registered: int) -> int | None:
+    """정기보고서가 모두 들어맞는 결산월. 그런 달이 없으면 None.
+
+    회사 정보에 등록된 결산월은 실제 보고서와 다를 때가 있어, 사업보고서가 없을 때만 쓴다.
+    """
+    periodic = [n for n in names if n.kind and n.year]
+    newest = max((n.year for n in periodic), default=0)
+    # 몇 해 전 보고서를 정정한 것은 지금 결산월과 상관없다.
+    periodic = [n for n in periodic if n.year >= newest - 3]
+    months = {n.month for n in periodic if n.kind == "사업보고서"} or {registered}
+    month = months.pop()
+    if months or any(n.quarter(month) is None for n in periodic):
+        return None
+    return month
 
 
 def group_id(corp_code: str, name: ReportName) -> str | None:

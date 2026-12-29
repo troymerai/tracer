@@ -15,7 +15,8 @@ SCHEMA = Path(__file__).with_name("schema.sql")
 class Repo:
     def __init__(self, path: Path):
         path.parent.mkdir(parents=True, exist_ok=True)
-        self.db = sqlite3.connect(path)
+        # 공시를 저장하는 동안 다른 화면에서 읽으면 서로 기다린다.
+        self.db = sqlite3.connect(path, timeout=60)
         self.db.executescript(SCHEMA.read_text(encoding="utf-8"))
 
     def close(self) -> None:
@@ -254,11 +255,30 @@ class Repo:
         ).fetchone()
 
     def stock_codes(self) -> list[str]:
-        """원문까지 나눠 둔 회사."""
+        """원문까지 다 나눠 둔 회사. 처음 받다가 멈춘 회사는 뺀다."""
         rows = self.db.execute(
-            "SELECT DISTINCT stock_code FROM filing JOIN parse_run USING (rcept_no) ORDER BY 1"
+            "SELECT DISTINCT stock_code FROM filing JOIN parse_run USING (rcept_no)"
+            " WHERE stock_code NOT IN (SELECT stock_code FROM fetch WHERE finished_at IS NULL)"
+            " ORDER BY 1"
         )
         return [code for (code,) in rows]
+
+    def start_fetch(self, stock_code: str) -> None:
+        if stock_code in self.stock_codes():
+            return  # 예전에 받은 것은 새 공시를 받는 동안에도 쓸 수 있다
+        with self.db:
+            self.db.execute("INSERT OR IGNORE INTO fetch VALUES (?, NULL)", (stock_code,))
+
+    def finish_fetch(self, stock_code: str) -> None:
+        with self.db:
+            self.db.execute(
+                "INSERT OR REPLACE INTO fetch VALUES (?, ?)",
+                (stock_code, datetime.now().astimezone().isoformat(timespec="seconds")),
+            )
+
+    def fetched(self) -> dict[str, str | None]:
+        """{종목코드: 마지막으로 끝까지 받은 시각}"""
+        return dict(self.db.execute("SELECT stock_code, finished_at FROM fetch"))
 
     def blocks(self, rcept_no: str) -> list[tuple[str, str, str, str, str | None]]:
         """본문의 문단과 표를 문서 순서대로 준다. 첨부 감사보고서는 주석과 겹쳐 뺀다."""

@@ -12,16 +12,15 @@ import hashlib
 import json
 import os
 import re
-import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from lxml import etree
-
 from tracer.dart_core.client import DartClient, NoData
-from tracer.dart_core.versions import REPORT_CODES, parse_report_name
+from tracer.dart_core.companies import Company
+from tracer.dart_core.files import read_json, write_atomic, write_json
+from tracer.dart_core.versions import REPORT_CODES, ReportName, fiscal_month_of, parse_report_name
 
 CATEGORIES = ("A", "B")  # 정기공시, 주요사항보고
 FS_DIVS = ("CFS", "OFS")  # 연결, 별도
@@ -30,16 +29,11 @@ FS_DIVS = ("CFS", "OFS")  # 연결, 별도
 # 접수하고 이만큼 지난 뒤에도 없을 때만 "없음"으로 확정한다.
 SETTLE = timedelta(days=7)
 
-
-class CompanyNotFound(Exception):
-    pass
+Step = Callable[[str, int, int], None]  # (하는 일, 끝낸 수, 전체 수)
 
 
-@dataclass(frozen=True)
-class Company:
-    corp_code: str
-    name: str
-    stock_code: str
+class Unsupported(Exception):
+    """받아도 제대로 대조할 수 없는 회사. 받기 전에 알린다."""
 
 
 @dataclass
@@ -58,55 +52,6 @@ class SyncResult:
 
 def now() -> datetime:
     return datetime.now().astimezone()
-
-
-def write_atomic(path: Path, data: bytes) -> None:
-    """임시 파일에 다 쓴 뒤 이름을 바꾼다. 끊긴 파일이 정상 파일로 남지 않는다."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temp = path.with_name(path.name + ".part")
-    temp.write_bytes(data)
-    os.replace(temp, path)
-
-
-def write_json(path: Path, data: dict) -> None:
-    write_atomic(path, json.dumps(data, ensure_ascii=False, indent=2).encode("utf-8"))
-
-
-def read_json(path: Path) -> dict:
-    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-
-
-def find_company(client: DartClient, data_dir: Path, query: str) -> Company:
-    """종목코드나 회사명으로 상장사를 찾는다. 못 찾으면 목록을 새로 받아 한 번 더 본다."""
-    cache = data_dir / "corp_code.zip"
-    fresh = not cache.exists()
-    if fresh:
-        write_atomic(cache, client.get_zip("corpCode.xml"))
-    found = _search_companies(cache, query)
-    if not found and not fresh:
-        write_atomic(cache, client.get_zip("corpCode.xml"))
-        found = _search_companies(cache, query)
-    if not found:
-        raise CompanyNotFound(f"'{query}'에 맞는 상장사가 없습니다.")
-    if len(found) > 1:
-        names = ", ".join(f"{c.name}({c.stock_code})" for c in found)
-        raise CompanyNotFound(f"여러 회사가 있습니다. 종목코드로 골라 주세요: {names}")
-    return found[0]
-
-
-def _search_companies(cache: Path, query: str) -> list[Company]:
-    with zipfile.ZipFile(cache) as archive:
-        root = etree.fromstring(archive.read(archive.namelist()[0]))
-    query = query.strip()
-    companies = [
-        Company(
-            row.findtext("corp_code").strip(),
-            row.findtext("corp_name").strip(),
-            (row.findtext("stock_code") or "").strip(),
-        )
-        for row in root.iter("list")
-    ]
-    return [c for c in companies if c.stock_code and query in (c.stock_code, c.name)]
 
 
 def company_folder(data_dir: Path, company: Company) -> Path:
@@ -155,31 +100,87 @@ def list_filings(client: DartClient, company: Company, start: date, end: date) -
 def sync_company(
     client: DartClient,
     data_dir: Path,
-    query: str,
+    company: Company,
     years: int = 3,
     today: date | None = None,
     report: Callable[[str], None] = lambda text: None,
+    step: Step = lambda text, done, total: None,
 ) -> SyncResult:
     today = today or date.today()
-    company = find_company(client, data_dir, query)
     folder = company_folder(data_dir, company)
     result = SyncResult(company, folder)
 
-    if not (folder / "company.json").exists():
-        _, body = client.get_json("company.json", corp_code=company.corp_code)
-        write_atomic(folder / "company.json", body)
-    result.fiscal_month = fiscal_month(folder)
-
+    step("회사 정보를 확인하는 중입니다", 0, 0)
+    first = not (folder / "company.json").exists()
+    if first:
+        info, body = client.get_json("company.json", corp_code=company.corp_code)
+    else:
+        info = read_json(folder / "company.json")
     result.items = list_filings(client, company, years_before(today, years), today)
+    names = [parse_report_name(item["report_nm"]) for item in result.items]
+    month = fiscal_month_of(names, int(info["acc_mt"]))
+    if first:
+        check_supported(client, company, info["induty_code"].strip(), names, month)
+        write_atomic(folder / "company.json", body)
+    result.fiscal_month = month or int(info["acc_mt"])
+
     report(f"{company.name}({company.stock_code}) 공시 {len(result.items)}건")
-    for item in result.items:
+    for done, item in enumerate(result.items):
+        step("공시를 받는 중입니다", done, len(result.items))
         _sync_filing(client, folder, item, today, result, report)
-    _sync_financials(client, folder, company, today, result, report)
+    _sync_financials(client, folder, company, today, result, report, step)
     return result
 
 
-def fiscal_month(folder: Path) -> int:
-    return int(read_json(folder / "company.json")["acc_mt"])
+def check_supported(
+    client: DartClient,
+    company: Company,
+    industry: str,
+    names: list[ReportName],
+    month: int | None,
+) -> None:
+    """지원하지 않는 회사면 이유를 담아 Unsupported를 낸다."""
+    periodic = [n for n in names if n.kind and n.period]
+    if not periodic:
+        raise Unsupported(
+            "최근 3년 안에 낸 정기보고서가 없습니다. "
+            "상장폐지된 회사이거나 이름이 같은 다른 회사일 수 있습니다."
+        )
+    finance = "은행, 보험, 증권 같은 금융회사는 아직 지원하지 않습니다. 재무제표 양식이 달라 수치를 제대로 대조하지 못합니다."
+    # 한국표준산업분류 64~66이 금융과 보험이다. 64992는 지주회사라 재무제표를 보고 가른다.
+    if industry[:2] in ("64", "65", "66") and industry != "64992":
+        raise Unsupported(finance)
+    if month is None:
+        raise Unsupported(
+            "최근 3년 안에 결산월을 바꿨거나 리츠처럼 1년에 여러 번 결산하는 회사는 "
+            "아직 지원하지 않습니다. 기간을 잘못 맞출 수 있습니다."
+        )
+    rows = _latest_statement(client, company, periodic, month)
+    currency = next((row["currency"] for row in rows if row.get("currency")), "KRW")
+    if currency != "KRW":
+        raise Unsupported(
+            f"재무제표를 원화가 아닌 {currency}로 쓰는 회사는 아직 지원하지 않습니다."
+        )
+    if industry == "64992" and not any(row["account_id"] == "ifrs-full_Revenue" for row in rows):
+        raise Unsupported(finance)
+
+
+def _latest_statement(client, company, periodic, month) -> list[dict]:
+    latest = sorted({(n.year, n.month, n.quarter(month)) for n in periodic}, reverse=True)
+    for year, _, quarter in latest[:3]:
+        for fs_div in FS_DIVS:
+            try:
+                data, _ = client.get_json(
+                    "fnlttSinglAcntAll.json",
+                    corp_code=company.corp_code,
+                    bsns_year=year,
+                    reprt_code=REPORT_CODES[quarter],
+                    fs_div=fs_div,
+                )
+                return data["list"]
+            except NoData:
+                continue
+    return []
 
 
 def _settled(rcept_date: str, today: date) -> bool:
@@ -241,7 +242,7 @@ def _describe(body: bytes) -> dict:
     }
 
 
-def _sync_financials(client, folder, company, today, result, report) -> None:
+def _sync_financials(client, folder, company, today, result, report, step) -> None:
     # 기간마다 마지막 접수번호를 찾는다. 새 정정본이 나오면 다시 받아야 한다.
     latest: dict[tuple[int, str], dict] = {}
     for item in result.items:
@@ -257,7 +258,8 @@ def _sync_financials(client, folder, company, today, result, report) -> None:
         # API의 사업연도는 결산월과 상관없이 보고서명에 적힌 해다. 목록은 접수번호 순서다.
         latest[(name.year, REPORT_CODES[quarter])] = item
 
-    for (year, code), item in sorted(latest.items()):
+    for done, ((year, code), item) in enumerate(sorted(latest.items())):
+        step("재무제표를 받는 중입니다", done, len(latest))
         for fs_div in FS_DIVS:
             stem = f"{year}_{code}_{fs_div}"
             path = folder / "financials" / f"{stem}.json"
