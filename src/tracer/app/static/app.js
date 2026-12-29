@@ -126,8 +126,8 @@ function fail(message) {
 async function takeFile(file) {
   if (!file) return;
   fail('');
-  if (!/\.(docx|hwpx|txt)$/i.test(file.name)) {
-    return fail(`${file.name}: 읽을 수 없는 형식입니다. docx, hwpx, txt 파일을 골라 주세요.`);
+  if (!/\.(docx|hwpx?|pdf|txt)$/i.test(file.name)) {
+    return fail(`${file.name}: 읽을 수 없는 형식입니다. docx, hwp, hwpx, pdf, txt 파일을 골라 주세요.`);
   }
   if (file.size > 10 * 1024 * 1024) return fail('파일이 10MB를 넘습니다.');
   try {
@@ -148,7 +148,7 @@ async function takeFile(file) {
 function resetStart() {
   $('txt').value = '';
   $('fn').textContent = '파일을 여기에 끌어다 놓으세요';
-  $('fi').textContent = 'Word(docx), 한글(hwpx), 텍스트(txt)';
+  $('fi').textContent = 'Word(docx), 한글(hwp, hwpx), PDF, 텍스트(txt)';
   $('txt-label').textContent = '또는 초안 붙여넣기';
   $('pickf').textContent = '파일 고르기';
 }

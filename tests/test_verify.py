@@ -341,7 +341,7 @@ def test_txt_encodings():
 @pytest.mark.parametrize(
     ("name", "body", "reason"),
     [
-        ("a.pdf", b"%PDF", "docx, hwpx, txt만"),
+        ("a.doc", b"x", "docx, hwp, hwpx, pdf, txt만"),
         ("a.txt", b"  ", "글이 없습니다"),
         ("a.docx", b"not a zip", "열 수 없습니다"),
         ("a.docx", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", "암호"),

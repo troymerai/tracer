@@ -145,7 +145,7 @@ def test_hwpx_text_tables_and_notes():
 
 def test_unreadable_hwpx():
     locked = hwpx("", **{"META-INF__manifest": "<a><encryption-data/></a>"})
-    for body, reason in ((locked, "암호"), (b"x", "열 수 없습니다"), (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", "hwp")):
+    for body, reason in ((locked, "암호"), (b"x", "열 수 없습니다"), (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", "열 수 없습니다")):
         with pytest.raises(DraftError, match=reason):
             extract_text("a.hwpx", body)
 

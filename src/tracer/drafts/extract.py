@@ -8,12 +8,11 @@ import docx
 from docx.table import Table
 from lxml import etree
 
+from tracer.drafts.common import MAX_UNPACKED, OLE, DraftError
+from tracer.drafts.hwp import hwp_text
+from tracer.drafts.pdf import pdf_text
+
 MAX_BYTES = 10 * 1024 * 1024
-MAX_UNPACKED = 100 * 1024 * 1024
-
-
-class DraftError(Exception):
-    """사용자에게 그대로 보여 줄 이유."""
 
 
 def extract_text(name: str, body: bytes) -> str:
@@ -24,10 +23,12 @@ def extract_text(name: str, body: bytes) -> str:
         text = _plain(body)
     elif suffix == "docx":
         text = _docx(body)
-    elif suffix == "hwpx":
-        text = _hwpx(body)
+    elif suffix in ("hwp", "hwpx"):  # 확장자를 바꿔 저장한 파일이 있어 내용으로 가린다
+        text = _hangul(body)
+    elif suffix == "pdf":
+        text = pdf_text(body)
     else:
-        raise DraftError("지금은 docx, hwpx, txt만 읽을 수 있습니다.")
+        raise DraftError("docx, hwp, hwpx, pdf, txt만 읽을 수 있습니다.")
     if not text.strip():
         raise DraftError("파일에 글이 없습니다.")
     return text
@@ -45,7 +46,7 @@ def _plain(body: bytes) -> str:
 
 
 def _docx(body: bytes) -> str:
-    if body[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":
+    if body.startswith(OLE):
         raise DraftError("암호가 걸렸거나 예전 형식(doc)인 파일입니다.")
     try:
         with zipfile.ZipFile(io.BytesIO(body)) as archive:
@@ -68,9 +69,15 @@ def _docx(body: bytes) -> str:
     return "\n".join(lines)
 
 
+def _hangul(body: bytes) -> str:
+    if body.startswith(OLE):
+        return hwp_text(body)
+    if body.startswith(b"HWP Document File V3"):
+        raise DraftError("한글 97 이전 형식입니다. 한글에서 hwpx로 저장해 주세요.")
+    return _hwpx(body)
+
+
 def _hwpx(body: bytes) -> str:
-    if body[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":
-        raise DraftError("예전 한글 형식(hwp)입니다. 한글에서 hwpx로 저장해 주세요.")
     try:
         with zipfile.ZipFile(io.BytesIO(body)) as archive:
             if sum(i.file_size for i in archive.infolist()) > MAX_UNPACKED:

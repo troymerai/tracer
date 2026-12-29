@@ -40,7 +40,7 @@ def main() -> int:
     show.add_argument("--as-of", default=f"{date.today():%Y%m%d}", help="작성일 YYYYMMDD")
     verify = commands.add_parser("verify", help="초안을 공시와 대조")
     verify.add_argument("stock_code")
-    verify.add_argument("draft", type=Path, help="docx, hwpx, txt 파일")
+    verify.add_argument("draft", type=Path, help="docx, hwp, hwpx, pdf, txt 파일")
     verify.add_argument("--as-of", default=f"{date.today():%Y%m%d}", help="작성일 YYYYMMDD")
     verify.add_argument("--model", default="", help="gpt-6-luna 또는 qwen3.5-9b (기본: .env의 LLM_MODEL)")
     verify.add_argument("--max-calls", type=int, default=40, help="모델 호출 한도")
