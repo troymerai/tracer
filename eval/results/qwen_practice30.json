@@ -1,0 +1,906 @@
+{
+ "model": "Qwen/Qwen3.5-9B",
+ "prompts": [
+  "claims_v3",
+  "judge_local_v1",
+  "recheck_local_v1"
+ ],
+ "labels": "whitefox 요청으로 AI 초안을 일괄 확정한 30문항",
+ "code": {
+  "commit": "e81cb09330447d2f250b94bbfbfe845a493cba03",
+  "changed": [
+   "src/tracer/app/label.py",
+   "src/tracer/app/labels.py",
+   "src/tracer/facts/compare.py",
+   "src/tracer/llm/client.py",
+   "src/tracer/llm/schemas.py",
+   "src/tracer/pipeline/verify.py",
+   "src/tracer/retrieval/search.py",
+   "src/tracer/store/repo.py",
+   "src/tracer/llm/prompts/judge_local_v1.md",
+   "src/tracer/llm/prompts/recheck_local_v1.md",
+   "src/tracer/pipeline/read.py",
+   "src/tracer/pipeline/settle.py",
+   "src/tracer/retrieval/tables.py"
+  ]
+ },
+ "right": 29,
+ "total": 30,
+ "errors": {
+  "wrong": 11,
+  "caught": 10,
+  "passed": 1,
+  "right": 12,
+  "false_alarms": 0
+ },
+ "calls": 45,
+ "reused": 0,
+ "tokens": [
+  58855,
+  3755
+ ],
+ "cost": null,
+ "seconds": 54,
+ "items": [
+  {
+   "id": "P01",
+   "sentence": "2026년 3분기 엠플러스는 연결 기준 45억 원의 영업손실을 냈다.",
+   "gold": "공시와 일치",
+   "got": "공시와 일치",
+   "seconds": 0.0,
+   "evidence_rank": 5,
+   "gold_evidence": [
+    "20261113001108#tbl-72#r7c2"
+   ],
+   "split": [],
+   "claims": [
+    {
+     "quote": "2026년 3분기 엠플러스는 연결 기준 45억 원의 영업손실을 냈다",
+     "verdict": "공시와 일치",
+     "found": "-4,475,659,852원",
+     "cause": "",
+     "reason": "",
+     "evidence": [
+      "20261113001108#tbl-72#r7c2"
+     ]
+    }
+   ],
+   "problem": ""
+  },
+  {
+   "id": "P02",
+   "sentence": "대보마그네틱의 2026년 3분기 연결 매출액은 50억 원이다.",
+   "gold": "숫자가 다름",
+   "got": "숫자가 다름",
+   "seconds": 0.0,
+   "evidence_rank": null,
+   "gold_evidence": [
+    "20261116000585#tbl-78#r3c2",
+    "20261116000585#tbl-78#r3c3"
+   ],
+   "split": [],
+   "claims": [
+    {
+     "quote": "대보마그네틱의 2026년 3분기 연결 매출액은 50억 원이다",
+     "verdict": "숫자가 다름",
+     "found": "1,576,356,336원",
+     "cause": "누적 값을 씀",
+     "reason": "",
+     "evidence": [
+      "20261116000585#tbl-78#r3c2"
+     ]
+    }
+   ],
+   "problem": ""
+  },
+  {
+   "id": "P03",
+   "sentence": "2026년 9월 말 엠플러스의 직원 수는 291명이다.",
+   "gold": "공시와 반대",
+   "got": "공시와 반대",
+   "seconds": 2.7,
+   "evidence_rank": 2,
+   "gold_evidence": [
+    "20261113001108#tbl-548"
+   ],
+   "split": [
+    {
+     "quote": "2026년 9월 말 엠플러스의 직원 수는 291명이다.",
+     "kind": "사실",
+     "item": "자본총계"
+    }
+   ],
+   "claims": [
+    {
+     "quote": "2026년 9월 말 엠플러스의 직원 수는 291명이다.",
+     "verdict": "공시와 반대",
+     "found": "",
+     "cause": "",
+     "reason": "공시에는 2026 년 9 월 말 직원 수 합계가 311 명으로 적혀 있습니다.",
+     "evidence": [
+      "20261113001108#tbl-548"
+     ]
+    }
+   ],
+   "problem": ""
+  },
+  {
+   "id": "P04",
+   "sentence": "대보마그네틱은 2021년에 맺은 2차전지 소재 임가공 계약을 지금도 이행하고 있다.",
+   "gold": "공시와 반대",
+   "got": "공시와 반대",
+   "seconds": 4.4,
+   "evidence_rank": 1,
+   "gold_evidence": [
+    "20261116000585#p-472",
+    "20261116000585#tbl-338"
+   ],
+   "split": [
+    {
+     "quote": "2021년에 맺은 2차전지 소재 임가공 계약을 지금도 이행하고 있다",
+     "kind": "사실"
+    }
+   ],
+   "claims": [
+    {
+     "quote": "2021년에 맺은 2차전지 소재 임가공 계약을 지금도 이행하고 있다",
+     "verdict": "공시와 반대",
+     "found": "",
+     "cause": "",
+     "reason": "공시에는 계약기간이 2026 년 12 월 31 일로 종료되며, 2026 년 9 월 기준 이행완료 되었다고 적혀 있습니다.",
+     "evidence": [
+      "20261116000585#p-472",
+      "20261116000585#tbl-338"
+     ]
+    }
+   ],
+   "problem": ""
+  },
+  {
+   "id": "P05",
+   "sentence": "엠플러스는 2026년 6월에 200억 원 규모의 회사채를 사모로 발행했다.",
+   "gold": "공시와 일치",
+   "got": "공시와 일치",
+   "seconds": 2.8,
+   "evidence_rank": 1,
+   "gold_evidence": [
+    "20261113001108#tbl-500"
+   ],
+   "split": [
+    {
+     "quote": "200억 원 규모의 회사채를 사모로 발행했다",
+     "kind": "사실"
+    }
+   ],
+   "claims": [
+    {
+     "quote": "200억 원 규모의 회사채를 사모로 발행했다",
+     "verdict": "공시와 일치",
+     "found": "",
+     "cause": "",
+     "reason": "공시에는 2026 년 6 월 26 일 발행된 사모 회사채 권면 총액이 20,000 억 원으로 적혀 있습니다.",
+     "evidence": [
+      "20261113001108#tbl-500"
+     ]
+    }
+   ],
+   "problem": ""
+  },
+  {
+   "id": "P06",
+   "sentence": "엠플러스의 2026년 9월 말 연결 부채비율은 104.7%다.",
+   "gold": "숫자가 다름",
+   "got": "숫자가 다름",
+   "seconds": 0.0,
+   "evidence_rank": null,
+   "gold_evidence": [
+    "20261113001108#tbl-70#r41c2",
+    "20261113001108#tbl-70#r49c2"
+   ],
+   "split": [],
+   "claims": [
+    {
+     "quote": "엠플러스의 2026년 9월 말 연결 부채비율은 104.7%다",
+     "verdict": "숫자가 다름",
+     "found": "99.92%",
+     "cause": "",
+     "reason": "",
+     "evidence": [
+      "20261113001108#tbl-70#r41c2",
+      "20261113001108#tbl-70#r49c2"
+     ]
+    }
+   ],
+   "problem": ""
+  },
+  {
+   "id": "P07",
+   "sentence": "대보마그네틱은 중국 CATL에 전자석탈철기를 공급하고 있다.",
+   "gold": "공시에 근거 없음",
+   "got": "공시에 근거 없음",
+   "seconds": 3.5,
+   "evidence_rank": null,
+   "gold_evidence": [],
+   "split": [
+    {
+     "quote": "중국 CATL에 전자석탈철기를 공급하고 있다",
+     "kind": "사실"
+    }
+   ],
+   "claims": [
+    {
+     "quote": "중국 CATL에 전자석탈철기를 공급하고 있다",
+     "verdict": "공시에 근거 없음",
+     "found": "",
+     "cause": "",
+     "reason": "공시에는 중국 CATL에 전자석탈철기를 공급한다는 구체적인 내용이 없습니다.",
+     "evidence": []
+    }
+   ],
+   "problem": ""
+  },
+  {
+   "id": "P08",
+   "sentence": "엠플러스의 2025년 연간 별도 매출액은 1,842억 원이다.",
+   "gold": "숫자가 다름",
+   "got": "숫자가 다름",
+   "seconds": 0.0,
+   "evidence_rank": null,
+   "gold_evidence": [
+    "20260731000751#tbl-747#r2c2"
+   ],
+   "split": [],
+   "claims": [
+    {
+     "quote": "엠플러스의 2025년 연간 별도 매출액은 1,842억 원이다",
+     "verdict": "숫자가 다름",
+     "found": "184,589,487,485원",
+     "cause": "연결 값을 씀",
+     "reason": "",
+     "evidence": [
+      "20260731000751#tbl-747#r2c2"
+     ]
+    }
+   ],
+   "problem": ""
+  },
+  {
+   "id": "P09",
+   "sentence": "2026년 9월 말 대보마그네틱의 최대주주와 특수관계인 지분율은 모두 45.9%다.",
+   "gold": "공시와 일치",
+   "got": "공시와 일치",
+   "seconds": 2.8,
+   "evidence_rank": 1,
+   "gold_evidence": [
+    "20261116000585#tbl-296"
+   ],
+   "split": [
+    {
+     "quote": "2026년 9월 말 대보마그네틱의 최대주주와 특수관계인 지분율은 모두 45.9%다.",
+     "kind": "사실",
+     "item": "자본총계",
+     "period": "2026Q3"
+    }
+   ],
+   "claims": [
+    {
+     "quote": "2026년 9월 말 대보마그네틱의 최대주주와 특수관계인 지분율은 모두 45.9%다.",
+     "verdict": "공시와 일치",
+     "found": "",
+     "cause": "",
+     "reason": "공시에는 최대주주와 특수관계인의 지분율 합계가 45.90%로 적혀 있습니다.",
+     "evidence": [
+      "20261116000585#tbl-296"
+     ]
+    }
+   ],
+   "problem": ""
+  },
+  {
+   "id": "P10",
+   "sentence": "엠플러스는 각형 이차전지 조립장비는 만들지 않는다.",
+   "gold": "공시와 반대",
+   "got": "공시와 반대",
+   "seconds": 2.8,
+   "evidence_rank": 4,
+   "gold_evidence": [
+    "20261113001108#p-32",
+    "20261113001108#tbl-26"
+   ],
+   "split": [
+    {
+     "quote": "각형 이차전지 조립장비는 만들지 않는다.",
+     "kind": "사실",
+     "item": "매출원가"
+    }
+   ],
+   "claims": [
+    {
+     "quote": "각형 이차전지 조립장비는 만들지 않는다.",
+     "verdict": "공시와 반대",
+     "found": "",
+     "cause": "",
+     "reason": "공시에는 각형 이차전지 조립장비를 제조한다고 적혀 있습니다.",
+     "evidence": [
+      "20261113001108#p-32"
+     ]
+    }
+   ],
+   "problem": ""
+  },
+  {
+   "id": "P11",
+   "sentence": "대보마그네틱의 2025년 영업손실은 상장 이래 가장 큰 규모다.",
+   "gold": "공시로 확인할 수 없음",
+   "got": "공시로 확인할 수 없음",
+   "seconds": 0.9,
+   "evidence_rank": null,
+   "gold_evidence": [],
+   "split": [
+    {
+     "quote": "2025년 영업손실은 상장 이래 가장 큰 규모다.",
+     "kind": "사실",
+     "item": "영업이익",
+     "compared_with": "전년 동기",
+     "period": "2025"
+    }
+   ],
+   "claims": [
+    {
+     "quote": "2025년 영업손실은 상장 이래 가장 큰 규모다.",
+     "verdict": "공시로 확인할 수 없음",
+     "found": "",
+     "cause": "",
+     "reason": "받아 둔 3년치 공시로는 확인할 수 없는 기간입니다",
+     "evidence": []
+    }
+   ],
+   "problem": ""
+  },
+  {
+   "id": "P12",
+   "sentence": "2026년 상반기 엠플러스의 연결 당기순이익은 전년 같은 기간보다 51.9% 늘었다.",
+   "gold": "공시와 일치",
+   "got": "공시와 일치",
+   "seconds": 0.0,
+   "evidence_rank": 8,
+   "gold_evidence": [
+    "20260814003181#tbl-79#r14c3",
+    "20260814003181#tbl-79#r14c5"
+   ],
+   "split": [],
+   "claims": [
+    {
+     "quote": "2026년 상반기 엠플러스의 연결 당기순이익은 전년 같은 기간보다 51.9% 늘었다",
+     "verdict": "공시와 일치",
+     "found": "51.91%",
+     "cause": "",
+     "reason": "",
+     "evidence": [
+      "20260814003181#tbl-79#r14c3",
+      "20260814003181#tbl-79#r14c5"
+     ]
+    }
+   ],
+   "problem": ""
+  },
+  {
+   "id": "P13",
+   "sentence": "대보마그네틱은 2026년 2분기에 연결 기준 영업이익이 흑자로 돌아섰다.",
+   "gold": "숫자가 다름",
+   "got": "숫자가 다름",
+   "seconds": 0.0,
+   "evidence_rank": null,
+   "gold_evidence": [
+    "20260814000805#tbl-78#r7c2",
+    "20250814004443#tbl-74#r7c2"
+   ],
+   "split": [],
+   "claims": [
+    {
+     "quote": "대보마그네틱은 2026년 2분기에 연결 기준 영업이익이 흑자로 돌아섰다",
+     "verdict": "숫자가 다름",
+     "found": "적자 지속",
+     "cause": "",
+     "reason": "",
+     "evidence": [
+      "20260814000805#tbl-78#r7c2",
+      "20260814000805#tbl-78#r7c4"
+     ]
+    }
+   ],
+   "problem": ""
+  },
+  {
+   "id": "P14",
+   "sentence": "엠플러스는 2027년에 인도 현지 법인을 세울 계획이다.",
+   "gold": "공시에 근거 없음",
+   "got": "공시에 근거 없음",
+   "seconds": 2.6,
+   "evidence_rank": null,
+   "gold_evidence": [],
+   "split": [
+    {
+     "quote": "2027년에 인도 현지 법인을 세울 계획이다.",
+     "kind": "사실",
+     "item": "부채비율"
+    }
+   ],
+   "claims": [
+    {
+     "quote": "2027년에 인도 현지 법인을 세울 계획이다.",
+     "verdict": "공시에 근거 없음",
+     "found": "",
+     "cause": "",
+     "reason": "공시에는 2027 년 인도 법인 설립 계획에 대한 내용이 없습니다.",
+     "evidence": []
+    }
+   ],
+   "problem": ""
+  },
+  {
+   "id": "P15",
+   "sentence": "엠플러스의 2026년 3분기 말 수주잔고는 1,796억 원이다.",
+   "gold": "공시와 반대",
+   "got": "공시와 반대",
+   "seconds": 2.7,
+   "evidence_rank": 1,
+   "gold_evidence": [
+    "20261113001108#tbl-40"
+   ],
+   "split": [
+    {
+     "quote": "엠플러스의 2026년 3분기 말 수주잔고는 1,796억 원이다.",
+     "kind": "사실",
+     "item": "매출액",
+     "period": "2026Q3"
+    }
+   ],
+   "claims": [
+    {
+     "quote": "엠플러스의 2026년 3분기 말 수주잔고는 1,796억 원이다.",
+     "verdict": "공시와 반대",
+     "found": "",
+     "cause": "",
+     "reason": "공시에는 수주잔고가 607 억원으로 적혀 있습니다.",
+     "evidence": [
+      "20261113001108#tbl-40"
+     ]
+    }
+   ],
+   "problem": ""
+  },
+  {
+   "id": "P16",
+   "sentence": "대보마그네틱의 2025년 연결 당기순손실은 355억 원이다.",
+   "gold": "공시와 일치",
+   "got": "공시와 일치",
+   "seconds": 0.0,
+   "evidence_rank": null,
+   "gold_evidence": [
+    "20260630001121#tbl-91#r13c2"
+   ],
+   "split": [],
+   "claims": [
+    {
+     "quote": "대보마그네틱의 2025년 연결 당기순손실은 355억 원이다",
+     "verdict": "공시와 일치",
+     "found": "-35,500,569,163원",
+     "cause": "",
+     "reason": "",
+     "evidence": [
+      "20260630001121#tbl-91#r13c2"
+     ]
+    }
+   ],
+   "problem": ""
+  },
+  {
+   "id": "P17",
+   "sentence": "엠플러스의 2025년 결산배당은 주당 200원이다.",
+   "gold": "공시와 일치",
+   "got": "공시와 일치",
+   "seconds": 2.6,
+   "evidence_rank": 2,
+   "gold_evidence": [
+    "20260731000751#tbl-1422"
+   ],
+   "split": [
+    {
+     "quote": "엠플러스의 2025년 결산배당은 주당 200원이다.",
+     "kind": "사실",
+     "item": "자본총계"
+    }
+   ],
+   "claims": [
+    {
+     "quote": "엠플러스의 2025년 결산배당은 주당 200원이다.",
+     "verdict": "공시와 일치",
+     "found": "",
+     "cause": "",
+     "reason": "공시에는 2025 년 (제 23 기) 주당 현금배당금이 200 원으로 적혀 있습니다.",
+     "evidence": [
+      "20260731000751#tbl-1422"
+     ]
+    }
+   ],
+   "problem": ""
+  },
+  {
+   "id": "P18",
+   "sentence": "대보마그네틱은 2027년부터 실적이 빠르게 회복될 것으로 보인다.",
+   "gold": "의견",
+   "got": "의견",
+   "seconds": 0.8,
+   "evidence_rank": null,
+   "gold_evidence": [],
+   "split": [
+    {
+     "quote": "2027년부터 실적이 빠르게 회복될 것으로 보인다.",
+     "kind": "의견"
+    }
+   ],
+   "claims": [
+    {
+     "quote": "2027년부터 실적이 빠르게 회복될 것으로 보인다.",
+     "verdict": "의견",
+     "found": "",
+     "cause": "",
+     "reason": "",
+     "evidence": []
+    }
+   ],
+   "problem": ""
+  },
+  {
+   "id": "P19",
+   "sentence": "대보마그네틱은 2026년 12월에 보유한 자기주식을 모두 소각하기로 했다.",
+   "gold": "공시와 반대",
+   "got": "공시와 반대",
+   "seconds": 2.9,
+   "evidence_rank": 2,
+   "gold_evidence": [
+    "20261116000585#p-37",
+    "20261116000585#tbl-30"
+   ],
+   "split": [
+    {
+     "quote": "2026년 12월에 보유한 자기주식을 모두 소각하기로 했다",
+     "kind": "사실",
+     "item": "자본총계"
+    }
+   ],
+   "claims": [
+    {
+     "quote": "2026년 12월에 보유한 자기주식을 모두 소각하기로 했다",
+     "verdict": "공시와 반대",
+     "found": "",
+     "cause": "",
+     "reason": "공시에는 2026 년 12 월 소각 계획이 확정되지 않았다고 적혀 있습니다.",
+     "evidence": [
+      "20261116000585#p-35"
+     ]
+    }
+   ],
+   "problem": ""
+  },
+  {
+   "id": "P20",
+   "sentence": "엠플러스의 2025년 4분기 연결 매출액은 134억 원이다.",
+   "gold": "공시와 일치",
+   "got": "공시와 일치",
+   "seconds": 0.0,
+   "evidence_rank": null,
+   "gold_evidence": [
+    "20260731000751#tbl-86#r2c2",
+    "20251114000024#tbl-71#r3c3"
+   ],
+   "split": [],
+   "claims": [
+    {
+     "quote": "엠플러스의 2025년 4분기 연결 매출액은 134억 원이다",
+     "verdict": "공시와 일치",
+     "found": "13,390,848,707원",
+     "cause": "",
+     "reason": "",
+     "evidence": [
+      "20260731000751#tbl-86#r2c2",
+      "20251114000024#tbl-71#r3c3"
+     ]
+    }
+   ],
+   "problem": ""
+  },
+  {
+   "id": "P21",
+   "sentence": "대보마그네틱의 2026년 3분기 누적 연결 매출액은 전년 같은 기간보다 66.7% 감소했다.",
+   "gold": "숫자가 다름",
+   "got": "숫자가 다름",
+   "seconds": 0.0,
+   "evidence_rank": 5,
+   "gold_evidence": [
+    "20261116000585#tbl-78#r3c3",
+    "20261116000585#tbl-78#r3c5"
+   ],
+   "split": [],
+   "claims": [
+    {
+     "quote": "대보마그네틱의 2026년 3분기 누적 연결 매출액은 전년 같은 기간보다 66.7% 감소했다",
+     "verdict": "숫자가 다름",
+     "found": "-76.67%",
+     "cause": "",
+     "reason": "",
+     "evidence": [
+      "20261116000585#tbl-78#r3c3",
+      "20261116000585#tbl-78#r3c5"
+     ]
+    }
+   ],
+   "problem": ""
+  },
+  {
+   "id": "P22",
+   "sentence": "엠플러스는 전고체 배터리 조립장비를 글로벌 배터리 제조사의 파일럿 라인에 공급하고 있다.",
+   "gold": "공시와 일치",
+   "got": "공시와 일치",
+   "seconds": 2.8,
+   "evidence_rank": 1,
+   "gold_evidence": [
+    "20261113001108#p-100"
+   ],
+   "split": [
+    {
+     "quote": "전고체 배터리 조립장비를 글로벌 배터리 제조사의 파일럿 라인에 공급하고 있다",
+     "kind": "사실",
+     "item": "판매비와관리비"
+    }
+   ],
+   "claims": [
+    {
+     "quote": "전고체 배터리 조립장비를 글로벌 배터리 제조사의 파일럿 라인에 공급하고 있다",
+     "verdict": "공시와 일치",
+     "found": "",
+     "cause": "",
+     "reason": "공시에는 전고체 배터리 조립장비가 2024 년부터 글로벌 배터리 제조 고객사의 파일럿 라인에 공급되고 있다고 적혀 있습니다.",
+     "evidence": [
+      "20261113001108#p-100",
+      "20261113001108#p-35"
+     ]
+    }
+   ],
+   "problem": ""
+  },
+  {
+   "id": "P23",
+   "sentence": "대보마그네틱은 세계 전자석탈철기 시장에서 70%를 차지하고 있다.",
+   "gold": "공시에 근거 없음",
+   "got": "공시에 근거 없음",
+   "seconds": 2.5,
+   "evidence_rank": null,
+   "gold_evidence": [],
+   "split": [
+    {
+     "quote": "세계 전자석탈철기 시장에서 70%를 차지하고 있다",
+     "kind": "사실",
+     "item": "자본총계"
+    }
+   ],
+   "claims": [
+    {
+     "quote": "세계 전자석탈철기 시장에서 70%를 차지하고 있다",
+     "verdict": "공시에 근거 없음",
+     "found": "",
+     "cause": "",
+     "reason": "공시에는 시장 점유율 70%에 대한 구체적인 수치나 근거가 없습니다.",
+     "evidence": []
+    }
+   ],
+   "problem": ""
+  },
+  {
+   "id": "P24",
+   "sentence": "엠플러스의 2026년 3분기 연결 매출액은 직전 분기보다 12.1% 늘었다.",
+   "gold": "공시와 일치",
+   "got": "공시와 일치",
+   "seconds": 0.0,
+   "evidence_rank": 4,
+   "gold_evidence": [
+    "20261113001108#tbl-72#r3c2",
+    "20260814003181#tbl-79#r3c2"
+   ],
+   "split": [],
+   "claims": [
+    {
+     "quote": "엠플러스의 2026년 3분기 연결 매출액은 직전 분기보다 12.1% 늘었다",
+     "verdict": "공시와 일치",
+     "found": "12.14%",
+     "cause": "",
+     "reason": "",
+     "evidence": [
+      "20261113001108#tbl-72#r3c2",
+      "20260814003181#tbl-79#r3c2"
+     ]
+    }
+   ],
+   "problem": ""
+  },
+  {
+   "id": "P25",
+   "sentence": "대보마그네틱의 2026년 3분기 누적 매출에는 소재사업부문 매출이 없다.",
+   "gold": "공시와 반대",
+   "got": "공시와 일치",
+   "seconds": 2.9,
+   "evidence_rank": 1,
+   "gold_evidence": [
+    "20261116000585#tbl-57",
+    "20261116000585#p-56",
+    "20261116000585#tbl-40"
+   ],
+   "split": [
+    {
+     "quote": "대보마그네틱의 2026년 3분기 누적 매출에는 소재사업부문 매출이 없다.",
+     "kind": "사실",
+     "item": "매출액",
+     "period": "2026Q3누적"
+    }
+   ],
+   "claims": [
+    {
+     "quote": "대보마그네틱의 2026년 3분기 누적 매출에는 소재사업부문 매출이 없다.",
+     "verdict": "공시와 일치",
+     "found": "",
+     "cause": "",
+     "reason": "공시에는 2026 년 3 분기 소재사업부문 매출비중이 0.0%로 기재되어 있습니다.",
+     "evidence": [
+      "20261116000585#p-56"
+     ]
+    }
+   ],
+   "problem": ""
+  },
+  {
+   "id": "P26",
+   "sentence": "엠플러스의 현재 주가는 기업가치에 비해 저평가되어 있다.",
+   "gold": "의견",
+   "got": "의견",
+   "seconds": 0.9,
+   "evidence_rank": null,
+   "gold_evidence": [],
+   "split": [
+    {
+     "quote": "엠플러스의 현재 주가는 기업가치에 비해 저평가되어 있다.",
+     "kind": "의견"
+    }
+   ],
+   "claims": [
+    {
+     "quote": "엠플러스의 현재 주가는 기업가치에 비해 저평가되어 있다.",
+     "verdict": "의견",
+     "found": "",
+     "cause": "",
+     "reason": "",
+     "evidence": []
+    }
+   ],
+   "problem": ""
+  },
+  {
+   "id": "P27",
+   "sentence": "대보마그네틱이 피고인 소송의 가액은 모두 99억 원이다.",
+   "gold": "공시와 일치",
+   "got": "공시와 일치",
+   "seconds": 3.7,
+   "evidence_rank": null,
+   "gold_evidence": [
+    "20261116000585#tbl-340"
+   ],
+   "split": [
+    {
+     "quote": "피고인 소송의 가액은 모두 99억 원이다.",
+     "kind": "사실",
+     "item": "판매비와관리비",
+     "value": "99억 원"
+    }
+   ],
+   "claims": [
+    {
+     "quote": "피고인 소송의 가액은 모두 99억 원이다.",
+     "verdict": "공시와 일치",
+     "found": "",
+     "cause": "",
+     "reason": "공시에는 2026 년 9 월 분기보고서 기준 피고인 소송 가액 합계가 99 억 2 천 9 만 3 천 9 백 1 천 원으로 되어 있습니다.",
+     "evidence": [
+      "20261116000585#tbl-215"
+     ]
+    }
+   ],
+   "problem": ""
+  },
+  {
+   "id": "P28",
+   "sentence": "엠플러스는 2026년에 유럽 완성차 업체와 전고체 배터리 장비 공동개발 계약을 맺었다.",
+   "gold": "공시에 근거 없음",
+   "got": "공시에 근거 없음",
+   "seconds": 3.0,
+   "evidence_rank": null,
+   "gold_evidence": [],
+   "split": [
+    {
+     "quote": "2026년에 유럽 완성차 업체와 전고체 배터리 장비 공동개발 계약을 맺었다.",
+     "kind": "사실",
+     "item": "영업이익"
+    }
+   ],
+   "claims": [
+    {
+     "quote": "2026년에 유럽 완성차 업체와 전고체 배터리 장비 공동개발 계약을 맺었다.",
+     "verdict": "공시에 근거 없음",
+     "found": "",
+     "cause": "",
+     "reason": "공시에는 2026 년 유럽 완성차 업체와 전고체 배터리 장비 공동개발 계약 체결에 관한 내용이 없습니다.",
+     "evidence": []
+    }
+   ],
+   "problem": ""
+  },
+  {
+   "id": "P29",
+   "sentence": "대보마그네틱의 2024년 연결 영업이익률은 -34.5%다.",
+   "gold": "공시와 일치",
+   "got": "공시와 일치",
+   "seconds": 0.0,
+   "evidence_rank": null,
+   "gold_evidence": [
+    "20250814004421#tbl-77#r6c2",
+    "20250814004421#tbl-77#r2c2"
+   ],
+   "split": [],
+   "claims": [
+    {
+     "quote": "대보마그네틱의 2024년 연결 영업이익률은 -34.5%다",
+     "verdict": "공시와 일치",
+     "found": "-34.50%",
+     "cause": "",
+     "reason": "",
+     "evidence": [
+      "20250814004421#tbl-77#r6c2",
+      "20250814004421#tbl-77#r2c2"
+     ]
+    }
+   ],
+   "problem": ""
+  },
+  {
+   "id": "P30",
+   "sentence": "엠플러스의 2026년 3분기 누적 매출에서 수출이 차지하는 비중은 77.0%다.",
+   "gold": "공시와 일치",
+   "got": "공시와 일치",
+   "seconds": 3.6,
+   "evidence_rank": 1,
+   "gold_evidence": [
+    "20261113001108#tbl-38"
+   ],
+   "split": [
+    {
+     "quote": "엠플러스의 2026년 3분기 누적 매출에서 수출이 차지하는 비중은 77.0%다.",
+     "kind": "사실",
+     "item": "매출원가",
+     "period": "2026Q3누적"
+    }
+   ],
+   "claims": [
+    {
+     "quote": "엠플러스의 2026년 3분기 누적 매출에서 수출이 차지하는 비중은 77.0%다.",
+     "verdict": "공시와 일치",
+     "found": "",
+     "cause": "",
+     "reason": "공시에는 2026 년 3 분기 수출 비중이 77.01%로 되어 있습니다.",
+     "evidence": [
+      "20261113001108#tbl-38"
+     ]
+    }
+   ],
+   "problem": ""
+  }
+ ]
+}

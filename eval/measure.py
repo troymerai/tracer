@@ -19,11 +19,12 @@ from tracer.facts.calc import Calculator
 from tracer.llm.client import LLMClient, LLMUnavailable
 from tracer.llm.models import choose, connect
 from tracer.pipeline.verify import Verifier
+from tracer.retrieval.rerank import connect_reranker
 from tracer.retrieval.search import Searcher, load_chunks
 from tracer.store.repo import Repo
 
 PILOT = Path(__file__).with_name("pilot")
-STEPS = {"ClaimList": "주장 나누기 (모델)", "Judgement": "근거 판정 (모델)"}
+SPLITTING, JUDGING = "주장 나누기 (모델)", "근거 판정 (모델)"
 
 
 class Clock:
@@ -65,20 +66,19 @@ def measure(backend) -> dict:
         searcher = clock.wrap(Searcher, "검색 준비")(chunks)
         clock.wrap(split_sentences, "문장 나누기")(text)
         searcher.search = clock.wrap(searcher.search, "검색")
-        backend_complete = backend.complete
-        backend.complete = clock.wrap(backend_complete, lambda s, u, name, schema: STEPS[name])
-        llm = LLMClient(backend, 40)
+        searcher.rerank = connect_reranker()
+        llm = LLMClient(backend, 300 if backend.local else 40)
         calc = Calculator(repo, repo.corp_code(gold["stock_code"]), gold["as_of"])
+        verifier = Verifier(calc, searcher, llm)
+        verifier._claims = clock.wrap(verifier._claims, SPLITTING)
+        verifier._judge = clock.wrap(verifier._judge, JUDGING)
         ends = [time.perf_counter()]
-        try:
-            Verifier(calc, searcher, llm).run(text, lambda _: ends.append(time.perf_counter()))
-        finally:
-            backend.complete = backend_complete
+        verifier.run(text, lambda _: ends.append(time.perf_counter()))
     finally:
         repo.close()
     each = [b - a for a, b in zip(ends, ends[1:], strict=False)]
     total = ends[-1] - ends[0]
-    inside = sum(clock.seconds[n] for n in (*STEPS.values(), "검색"))
+    inside = sum(clock.seconds[n] for n in (SPLITTING, JUDGING, "검색"))
     return {
         "chunks": len(chunks),
         "seconds": {**clock.seconds, "수치 비교와 나머지": total - inside, "대조 합계": total},
