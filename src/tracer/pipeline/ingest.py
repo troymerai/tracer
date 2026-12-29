@@ -5,13 +5,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from tracer.dart_core.parser import PARSER_VERSION, parse_zip, render_html
-from tracer.dart_core.sync import read_json, write_atomic
+from tracer.dart_core.sync import fiscal_month, read_json, write_atomic
 from tracer.dart_core.versions import material_group_id
 from tracer.facts.loader import check_with_api, load_facts
 from tracer.store.repo import Repo
 
 # 수치를 뽑는 코드가 바뀌어도 다시 나눠야 하므로 두 버전을 합쳐 기록한다.
-FACT_VERSION = "2"
+FACT_VERSION = "3"
 VERSION = f"{PARSER_VERSION}.{FACT_VERSION}"
 
 
@@ -36,6 +36,9 @@ def ingest_company(
     if not folder:
         raise FileNotFoundError(f"받아 둔 공시가 없습니다. 먼저 tracer sync {stock_code}")
     api = _api_responses(folder)
+    info = read_json(folder / "company.json")
+    month = fiscal_month(folder)
+    repo.save_company(info["corp_code"], stock_code, info["stock_name"], month)
 
     for rcept_no, kind, report_name, rcept_date, version in repo.company_filings(stock_code):
         path = folder / rcept_no / "document.zip"
@@ -50,7 +53,7 @@ def ingest_company(
         facts, warnings = [], [w for doc in documents for w in doc.warnings]
         xbrl = folder / rcept_no / "xbrl.zip"
         if kind and xbrl.exists():
-            facts, problems = load_facts(rcept_no, documents[0], xbrl.read_bytes())
+            facts, problems = load_facts(rcept_no, documents[0], xbrl.read_bytes(), month)
             for fs_div, body in api.get(rcept_no, []):
                 compared, different = check_with_api(facts, body, fs_div)
                 result.api_compared += compared

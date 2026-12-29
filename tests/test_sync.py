@@ -53,6 +53,7 @@ class FakeDart:
             filing("20260731000001", "[기재정정]사업보고서 (2025.12)"),
         ]
         self.material = [filing("20260501000001", "주요사항보고서(전환사채권발행결정)")]
+        self.fiscal_month = "12"
         self.requests: list[tuple[str, dict]] = []
         self.fail_on: str | None = None
 
@@ -69,7 +70,7 @@ class FakeDart:
         if endpoint == "corpCode.xml":
             return httpx.Response(200, content=make_zip("CORPCODE.xml", CORP_XML))
         if endpoint == "company.json":
-            return httpx.Response(200, json={"status": "000", "corp_name": "시험회사"})
+            return httpx.Response(200, json={"status": "000", "corp_name": "시험회사", "acc_mt": self.fiscal_month})
         if endpoint == "list.json":
             rows = self.periodic if params["pblntf_ty"] == "A" else self.material
             page = int(params["page_no"])  # 한 쪽에 한 건씩 줘서 쪽 넘김을 시험한다
@@ -106,7 +107,9 @@ def run(dart, tmp_path):
             transport=httpx.MockTransport(dart),
             sleep=lambda seconds: None,
         )
-        return sync_company(client, repo, tmp_path, query, today=TODAY)
+        result = sync_company(client, tmp_path, query, today=TODAY)
+        repo.save_filings(result.items)
+        return result
 
     _run.repo = repo
     _run.folder = tmp_path / "raw" / "111111_시험회사"
@@ -116,7 +119,7 @@ def run(dart, tmp_path):
 
 def test_second_run_only_checks_list(dart, run):
     first = run()
-    assert (first.filings, first.documents, first.financials) == (3, 3, 1)
+    assert (len(first.items), first.documents, first.financials) == (3, 3, 1)
     dart.requests.clear()
     second = run()
     assert {name for name, _ in dart.requests} == {"list.json"}
@@ -194,11 +197,34 @@ def test_company_name_must_be_unique(run):
         run("비상장")
 
 
+def test_other_fiscal_month_asks_with_its_own_quarter(dart, run):
+    """3월 결산이면 12월에 끝나는 분기보고서가 3분기다. 사업연도는 보고서명의 해로 묻는다."""
+    dart.fiscal_month = "03"
+    dart.periodic = [
+        filing("20260213000001", "분기보고서 (2025.12)"),
+        filing("20260611000001", "사업보고서 (2026.03)"),
+    ]
+    result = run()
+    asked = {
+        (p["bsns_year"], p["reprt_code"])
+        for name, p in dart.requests
+        if name == "fnlttSinglAcntAll.json"
+    }
+    assert result.fiscal_month == 3
+    assert asked == {("2025", "11014"), ("2026", "11011")}
+    assert dart.count("fnlttXbrl.xml") == 2
+
+
 def test_report_name():
     name = parse_report_name("[첨부정정][기재정정]반기보고서 (2025.06)")
-    assert (name.kind, name.period, name.report_code) == ("반기보고서", "2025.06", "11012")
+    assert (name.kind, name.period, name.quarter(12)) == ("반기보고서", "2025.06", 2)
     assert name.is_correction
-    assert parse_report_name("분기보고서 (2025.09)").report_code == "11014"
+    assert parse_report_name("분기보고서 (2025.09)").quarter(12) == 3
+    assert parse_report_name("분기보고서 (2025.08)").quarter(11) == 3
+    assert parse_report_name("분기보고서 (2025.12)").quarter(3) == 3
+    # 결산월을 바꾼 회사의 옛 보고서처럼 달이 맞지 않으면 짐작하지 않는다.
+    assert parse_report_name("사업보고서 (2025.03)").quarter(12) is None
+    assert parse_report_name("반기보고서 (2025.09)").quarter(12) is None
     assert parse_report_name("주요사항보고서(유상증자결정)").kind is None
 
 

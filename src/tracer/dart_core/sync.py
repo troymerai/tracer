@@ -21,8 +21,7 @@ from pathlib import Path
 from lxml import etree
 
 from tracer.dart_core.client import DartClient, NoData
-from tracer.dart_core.versions import parse_report_name
-from tracer.store.repo import Repo
+from tracer.dart_core.versions import REPORT_CODES, parse_report_name
 
 CATEGORIES = ("A", "B")  # 정기공시, 주요사항보고
 FS_DIVS = ("CFS", "OFS")  # 연결, 별도
@@ -45,8 +44,10 @@ class Company:
 
 @dataclass
 class SyncResult:
+    company: Company
     folder: Path
-    filings: int = 0
+    fiscal_month: int = 12  # 결산월
+    items: list[dict] = field(default_factory=list)  # 공시 목록. 저장은 부른 쪽이 한다
     new_filings: int = 0
     documents: int = 0
     xbrl: int = 0
@@ -153,7 +154,6 @@ def list_filings(client: DartClient, company: Company, start: date, end: date) -
 
 def sync_company(
     client: DartClient,
-    repo: Repo,
     data_dir: Path,
     query: str,
     years: int = 3,
@@ -163,21 +163,23 @@ def sync_company(
     today = today or date.today()
     company = find_company(client, data_dir, query)
     folder = company_folder(data_dir, company)
-    result = SyncResult(folder)
+    result = SyncResult(company, folder)
 
     if not (folder / "company.json").exists():
         _, body = client.get_json("company.json", corp_code=company.corp_code)
         write_atomic(folder / "company.json", body)
+    result.fiscal_month = fiscal_month(folder)
 
-    items = list_filings(client, company, years_before(today, years), today)
-    result.filings = len(items)
-    report(f"{company.name}({company.stock_code}) 공시 {len(items)}건")
-    repo.save_filings(items)
-
-    for item in items:
+    result.items = list_filings(client, company, years_before(today, years), today)
+    report(f"{company.name}({company.stock_code}) 공시 {len(result.items)}건")
+    for item in result.items:
         _sync_filing(client, folder, item, today, result, report)
-    _sync_financials(client, folder, company, items, today, result, report)
+    _sync_financials(client, folder, company, today, result, report)
     return result
+
+
+def fiscal_month(folder: Path) -> int:
+    return int(read_json(folder / "company.json")["acc_mt"])
 
 
 def _settled(rcept_date: str, today: date) -> bool:
@@ -198,8 +200,9 @@ def _sync_filing(client, folder, item, today, result, report) -> None:
 
     wanted = [("document.zip", "document.xml", {"rcept_no": item["rcept_no"]})]
     name = parse_report_name(item["report_nm"])
-    if name.report_code:
-        params = {"rcept_no": item["rcept_no"], "reprt_code": name.report_code}
+    quarter = name.quarter(result.fiscal_month)
+    if quarter:
+        params = {"rcept_no": item["rcept_no"], "reprt_code": REPORT_CODES[quarter]}
         wanted.append(("xbrl.zip", "fnlttXbrl.xml", params))
 
     for filename, endpoint, params in wanted:
@@ -238,17 +241,21 @@ def _describe(body: bytes) -> dict:
     }
 
 
-def _sync_financials(client, folder, company, items, today, result, report) -> None:
+def _sync_financials(client, folder, company, today, result, report) -> None:
     # 기간마다 마지막 접수번호를 찾는다. 새 정정본이 나오면 다시 받아야 한다.
     latest: dict[tuple[int, str], dict] = {}
-    for item in items:
+    for item in result.items:
         name = parse_report_name(item["report_nm"])
         if not name.kind:
             continue
-        if not name.report_code:
-            result.warnings.append(f"12월 결산이 아닌 보고서라 재무제표를 건너뜀: {name.base}")
+        quarter = name.quarter(result.fiscal_month)
+        if not quarter:
+            result.warnings.append(
+                f"{result.fiscal_month}월 결산과 맞지 않아 재무제표를 건너뜀: {name.base}"
+            )
             continue
-        latest[(name.year, name.report_code)] = item  # items는 접수번호 순서다
+        # API의 사업연도는 결산월과 상관없이 보고서명에 적힌 해다. 목록은 접수번호 순서다.
+        latest[(name.year, REPORT_CODES[quarter])] = item
 
     for (year, code), item in sorted(latest.items()):
         for fs_div in FS_DIVS:

@@ -1,0 +1,155 @@
+<DOCUMENT><BODY><SECTION-1><TITLE ATOC="Y">III. 재무에 관한 사항</TITLE><SECTION-2><TITLE ATOC="Y">2. 연결재무제표</TITLE><TABLE-GROUP xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" ACLASS="{XBRL}BS_C">
+<TITLE>2-1. 연결 재무상태표</TITLE>
+<TABLE ACLASS="NORMAL">
+<COLGROUP>
+<COL/>
+</COLGROUP>
+<TBODY>
+<TR>
+<TE>연결 재무상태표</TE>
+</TR>
+<TR>
+<TE>제 38 기 3분기말 2025.12.31 현재</TE>
+</TR>
+<TR>
+<TE>제 37 기말          2025.03.31 현재</TE>
+</TR>
+<TR>
+<TE>(단위 : 원)</TE>
+</TR>
+</TBODY>
+</TABLE>
+<TABLE ACLASS="NORMAL">
+<COLGROUP>
+<COL/>
+<COL/>
+<COL/>
+</COLGROUP>
+<THEAD>
+<TR>
+<TH>　</TH>
+<TH>제 38 기 3분기말</TH>
+<TH>제 37 기말</TH>
+</TR>
+</THEAD>
+<TBODY>
+<TR>
+<TE>자산</TE>
+<TE ACODE="ifrs-full_AssetsAbstract">　</TE>
+<TE ACODE="ifrs-full_AssetsAbstract">　</TE>
+</TR>
+<TR>
+<TE>　자산총계</TE>
+<TE ACODE="ifrs-full_Assets" ACONTEXT="CFY2025eTQA_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember" ANEGATED="N">259,454,363,880</TE>
+<TE ACODE="ifrs-full_Assets" ACONTEXT="PFY2024eTQ_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember" ANEGATED="N">264,383,143,974</TE>
+</TR>
+<TR>
+<TE>부채</TE>
+<TE ACODE="ifrs-full_LiabilitiesAbstract">　</TE>
+<TE ACODE="ifrs-full_LiabilitiesAbstract">　</TE>
+</TR>
+<TR>
+<TE>　부채총계</TE>
+<TE ACODE="ifrs-full_Liabilities" ACONTEXT="CFY2025eTQA_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember" ANEGATED="N">14,186,633,005</TE>
+<TE ACODE="ifrs-full_Liabilities" ACONTEXT="PFY2024eTQ_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember" ANEGATED="N">14,413,875,933</TE>
+</TR>
+<TR>
+<TE>자본</TE>
+<TE ACODE="ifrs-full_EquityAbstract">　</TE>
+<TE ACODE="ifrs-full_EquityAbstract">　</TE>
+</TR>
+<TR>
+<TE>　자본총계</TE>
+<TE ACODE="ifrs-full_Equity" ACONTEXT="CFY2025eTQA_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember" ANEGATED="N">245,267,730,875</TE>
+<TE ACODE="ifrs-full_Equity" ACONTEXT="PFY2024eTQ_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember" ANEGATED="N">249,969,268,041</TE>
+</TR>
+</TBODY>
+</TABLE>
+</TABLE-GROUP><TABLE-GROUP xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" ACLASS="{XBRL}IS_C1">
+<TITLE>2-2. 연결 포괄손익계산서</TITLE>
+<TABLE ACLASS="NORMAL">
+<COLGROUP>
+<COL/>
+</COLGROUP>
+<TBODY>
+<TR>
+<TE>연결 포괄손익계산서</TE>
+</TR>
+<TR>
+<TE>제 38 기 3분기 2025.04.01 부터 2025.12.31 까지</TE>
+</TR>
+<TR>
+<TE>제 37 기 3분기 2024.04.01 부터 2024.12.31 까지</TE>
+</TR>
+<TR>
+<TE>(단위 : 원)</TE>
+</TR>
+</TBODY>
+</TABLE>
+<TABLE ACLASS="NORMAL">
+<COLGROUP>
+<COL/>
+<COL/>
+<COL/>
+<COL/>
+<COL/>
+</COLGROUP>
+<THEAD>
+<TR>
+<TH ROWSPAN="2">　</TH>
+<TH COLSPAN="2">제 38 기 3분기</TH>
+<TH COLSPAN="2">제 37 기 3분기</TH>
+</TR>
+<TR>
+<TH>3개월</TH>
+<TH>누적</TH>
+<TH>3개월</TH>
+<TH>누적</TH>
+</TR>
+</THEAD>
+<TBODY>
+<TR>
+<TE>매출액</TE>
+<TE ACODE="ifrs-full_Revenue" ACONTEXT="CFY2025dTQQ_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember" ANEGATED="N">31,246,970,742</TE>
+<TE ACODE="ifrs-full_Revenue" ACONTEXT="CFY2025dTQA_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember" ANEGATED="N">90,890,294,050</TE>
+<TE ACODE="ifrs-full_Revenue" ACONTEXT="PFY2024dTQQ_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember" ANEGATED="N">32,493,192,195</TE>
+<TE ACODE="ifrs-full_Revenue" ACONTEXT="PFY2024dTQA_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember" ANEGATED="N">100,791,845,695</TE>
+</TR>
+<TR>
+<TE>매출원가</TE>
+<TE ACODE="ifrs-full_CostOfSales" ACONTEXT="CFY2025dTQQ_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember" ANEGATED="N">28,121,066,897</TE>
+<TE ACODE="ifrs-full_CostOfSales" ACONTEXT="CFY2025dTQA_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember" ANEGATED="N">81,731,019,219</TE>
+<TE ACODE="ifrs-full_CostOfSales" ACONTEXT="PFY2024dTQQ_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember" ANEGATED="N">28,191,011,571</TE>
+<TE ACODE="ifrs-full_CostOfSales" ACONTEXT="PFY2024dTQA_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember" ANEGATED="N">87,963,238,257</TE>
+</TR>
+<TR>
+<TE>매출총이익</TE>
+<TE ACODE="ifrs-full_GrossProfit" ACONTEXT="CFY2025dTQQ_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember" ANEGATED="N">3,125,903,845</TE>
+<TE ACODE="ifrs-full_GrossProfit" ACONTEXT="CFY2025dTQA_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember" ANEGATED="N">9,159,274,831</TE>
+<TE ACODE="ifrs-full_GrossProfit" ACONTEXT="PFY2024dTQQ_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember" ANEGATED="N">4,302,180,624</TE>
+<TE ACODE="ifrs-full_GrossProfit" ACONTEXT="PFY2024dTQA_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember" ANEGATED="N">12,828,607,438</TE>
+</TR>
+<TR>
+<TE>판매비와관리비</TE>
+<TE ACODE="dart_TotalSellingGeneralAdministrativeExpenses" ACONTEXT="CFY2025dTQQ_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember" ANEGATED="N">3,265,532,473</TE>
+<TE ACODE="dart_TotalSellingGeneralAdministrativeExpenses" ACONTEXT="CFY2025dTQA_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember" ANEGATED="N">11,377,034,911</TE>
+<TE ACODE="dart_TotalSellingGeneralAdministrativeExpenses" ACONTEXT="PFY2024dTQQ_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember" ANEGATED="N">4,139,070,536</TE>
+<TE ACODE="dart_TotalSellingGeneralAdministrativeExpenses" ACONTEXT="PFY2024dTQA_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember" ANEGATED="N">11,571,040,367</TE>
+</TR>
+<TR>
+<TE>영업이익(손실)</TE>
+<TE ACODE="dart_OperatingIncomeLoss" ACONTEXT="CFY2025dTQQ_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember" ANEGATED="N">(139,628,628)</TE>
+<TE ACODE="dart_OperatingIncomeLoss" ACONTEXT="CFY2025dTQA_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember" ANEGATED="N">(2,217,760,080)</TE>
+<TE ACODE="dart_OperatingIncomeLoss" ACONTEXT="PFY2024dTQQ_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember" ANEGATED="N">163,110,088</TE>
+<TE ACODE="dart_OperatingIncomeLoss" ACONTEXT="PFY2024dTQA_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember" ANEGATED="N">1,257,567,071</TE>
+</TR>
+<TR>
+<TE>당기순이익(손실)</TE>
+<TE ACODE="ifrs-full_ProfitLoss" ACONTEXT="CFY2025dTQQ_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember" ANEGATED="N">165,303,430</TE>
+<TE ACODE="ifrs-full_ProfitLoss" ACONTEXT="CFY2025dTQA_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember" ANEGATED="N">(762,701,553)</TE>
+<TE ACODE="ifrs-full_ProfitLoss" ACONTEXT="PFY2024dTQQ_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember" ANEGATED="N">613,248,777</TE>
+<TE ACODE="ifrs-full_ProfitLoss" ACONTEXT="PFY2024dTQA_ifrs-full_ConsolidatedAndSeparateFinancialStatementsAxis_ifrs-full_ConsolidatedMember" ANEGATED="N">2,816,359,442</TE>
+</TR>
+</TBODY>
+</TABLE>
+</TABLE-GROUP></SECTION-2></SECTION-1></BODY></DOCUMENT>

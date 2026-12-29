@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from tracer.dart_core.parser import parse_document
-from tracer.dart_core.versions import Filing, select_filing
+from tracer.dart_core.versions import Filing, fiscal_end, fiscal_quarter, select_filing
 from tracer.facts.accounts import find_account
 from tracer.facts.calc import (
     Answer,
@@ -25,14 +25,18 @@ from tracer.store.repo import Repo
 
 FIXTURES = Path(__file__).with_name("fixtures")
 MPLUS, DAEBO = "00833064", "01259418"
+KISHIN, HYUNDAI, PEARL = "00106614", "00164706", "01152470"
 
 
-def load(repo, name, corp_code, rcept_no, report_name):
+def load(repo, name, corp_code, rcept_no, report_name, fiscal_month=12):
     document = parse_document(rcept_no, (FIXTURES / f"{name}.xml").read_bytes())
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
         archive.write(FIXTURES / f"{name}.xbrl", "a.xbrl")
-    facts, _ = load_facts(rcept_no, document, buffer.getvalue())
+        if (FIXTURES / f"{name}_lab-ko.xml").exists():
+            archive.write(FIXTURES / f"{name}_lab-ko.xml", "a_lab-ko.xml")
+    facts, _ = load_facts(rcept_no, document, buffer.getvalue(), fiscal_month)
+    repo.save_company(corp_code, "", name, fiscal_month)
     repo.save_filings(
         [
             {
@@ -55,6 +59,9 @@ def repo(tmp_path_factory):
     load(repo, "mplus_2026q3", MPLUS, "20261113001108", "분기보고서 (2026.09)")
     load(repo, "daebo_2024h1_original", DAEBO, "20240814004597", "반기보고서 (2024.06)")
     load(repo, "daebo_2024h1_corrected", DAEBO, "20240816000231", "[기재정정]반기보고서 (2024.06)")
+    load(repo, "kishin_2025q3", KISHIN, "20260213002387", "분기보고서 (2025.12)", 3)
+    load(repo, "hyundai_2026q3", HYUNDAI, "20261015000435", "분기보고서 (2026.08)", 11)
+    load(repo, "pearl_2024h1", PEARL, "20240814003058", "반기보고서 (2024.06)")
     yield repo
     repo.close()
 
@@ -149,11 +156,11 @@ def test_negative_equity_ratio_is_not_calculated():
 
 def test_fourth_quarter_is_year_minus_nine_months(monkeypatch):
     calc = Calculator(None, MPLUS, "20261225")
-    real = calc.amount
+    real = calc._amount
     values = {Period(2025, 4, True): 24565260931, Period(2025, 3, True): 21647441113}
     monkeypatch.setattr(
         calc,
-        "amount",
+        "_amount",
         lambda code, p, fs="CFS": amount(values[p], p) if p in values else real(code, p, fs),
     )
     assert calc.amount("operating_income", Period(2025, 4, False)).value == 2917819818
@@ -196,3 +203,83 @@ def test_account_names():
     assert find_account("수익(매출액)").code == "revenue"
     assert find_account("판매 및 일반관리비").code == "sga"
     assert find_account("기타수익") is None
+
+
+@pytest.mark.parametrize(
+    ("fiscal_month", "year", "quarter", "ends"),
+    [
+        (12, 2026, 3, (2026, 9)),
+        (11, 2026, 1, (2026, 2)),
+        (11, 2026, 4, (2026, 11)),
+        (3, 2025, 1, (2025, 6)),
+        (3, 2025, 3, (2025, 12)),
+        (3, 2025, 4, (2026, 3)),
+        (6, 2025, 2, (2025, 12)),
+        (9, 2026, 1, (2025, 12)),
+    ],
+)
+def test_fiscal_quarters(fiscal_month, year, quarter, ends):
+    assert fiscal_end(year, quarter, fiscal_month) == ends
+    assert fiscal_quarter(*ends, fiscal_month) == (year, quarter)
+
+
+def test_march_year_end(repo):
+    """3월 결산 회사의 2025년 3분기는 2025년 10월부터 12월까지다."""
+    calc = Calculator(repo, KISHIN, "20260301")
+    quarter = calc.amount("revenue", Period(2025, 3, False))
+    nine = calc.amount("operating_income", Period(2025, 3, True))
+    assert (quarter.value, nine.value) == (31246970742, -2217760080)
+    assert quarter.notes == ("3월 결산 회사라 2025년 10월부터 2025년 12월까지로 보았습니다",)
+    assert nine.notes == ("3월 결산 회사라 2025년 4월부터 2025년 12월까지로 보았습니다",)
+    with pytest.raises(NotFound, match=r"2025년\(2026년 3월까지\) 보고서가"):
+        calc.amount("revenue", Period(2025, 4, True))
+    assert calc.period_ending("2025.12") == Period(2025, 3, False)
+    assert calc.period_ending("2026.03") == Period(2025, 4, True)
+    growth_rate = calc.growth("revenue", Period(2025, 3, True))
+    assert round(growth_rate.value, 2) == Decimal("-9.82")
+    assert len(growth_rate.notes) == 1
+
+
+def test_company_without_consolidated_statements(repo):
+    calc = Calculator(repo, HYUNDAI, "20261201")
+    period = Period(2026, 3, False)
+    fs_div, notes = calc.basis(period)
+    assert fs_div == "OFS"
+    assert notes == ("연결재무제표를 내지 않는 회사라 별도 기준으로 보았습니다",)
+    assert calc.amount("revenue", period, fs_div).value == 56273396508
+    assert calc.basis(period, "연결") == ("CFS", ())
+    with pytest.raises(NotFound, match="연결재무제표가 없습니다"):
+        calc.amount("revenue", period, "CFS")
+    assert Calculator(repo, MPLUS, "20261225").basis(period)[0] == "CFS"
+
+
+def test_company_made_account_id_is_read_by_its_korean_name(repo):
+    """펄어비스는 2024년 반기까지 영업수익에 회사가 만든 계정 ID를 썼다."""
+    calc = Calculator(repo, PEARL, "20241231")
+    answer = calc.amount("revenue", Period(2024, 2, True))
+    assert answer.facts[0].source == "xbrl_label"
+    text, label = repo.db.execute(
+        "SELECT text, row_header FROM span WHERE span_id = ?", (answer.facts[0].span_id,)
+    ).fetchone()
+    assert (label, int(text.replace(",", ""))) == ("영업수익", answer.value)
+
+
+def test_figure_missing_from_the_statements_is_not_used(repo):
+    # 주석에 달린 값처럼 재무제표 표에서 자리를 못 찾은 수치. 이름이 같아도 믿지 않는다.
+    calc = Calculator(repo, PEARL, "20241231")
+    period = Period(2024, 2, True)
+    assert repo.fact("20240814003058", "sga", "CFS", "누적", "2024-06-30").span_id is None
+    with pytest.raises(NotFound, match="표에서 확인하지 못했습니다"):
+        calc.amount("sga", period)
+
+
+def test_costs_in_parentheses_are_linked():
+    raw = (FIXTURES / "mplus_2026q3.xml").read_text(encoding="utf-8")
+    assert "95,549,923,047" in raw
+    document = parse_document("1", raw.replace("95,549,923,047", "(95,549,923,047)").encode())
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.write(FIXTURES / "mplus_2026q3.xbrl", "a.xbrl")
+    facts, _ = load_facts("1", document, buffer.getvalue())
+    cost = [f for f in facts if f.account == "cost_of_sales" and f.value == 95549923047]
+    assert cost and all(f.span_id for f in cost)

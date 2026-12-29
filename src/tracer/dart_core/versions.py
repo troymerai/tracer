@@ -4,6 +4,9 @@ import re
 from dataclasses import dataclass
 
 REPORT_KINDS = ("사업보고서", "반기보고서", "분기보고서")
+QUARTER_KINDS = {1: "분기보고서", 2: "반기보고서", 3: "분기보고서", 4: "사업보고서"}
+# 재무제표 API의 보고서 코드
+REPORT_CODES = {1: "11013", 2: "11012", 3: "11014", 4: "11011"}
 
 _PREFIX = re.compile(r"^\s*\[([^\]]+)\]\s*")
 _PERIOD = re.compile(r"\((\d{4})\.(\d{2})\)")
@@ -26,15 +29,12 @@ class ReportName:
     def period(self) -> str | None:
         return f"{self.year}.{self.month:02d}" if self.year else None
 
-    @property
-    def report_code(self) -> str | None:
-        """재무제표 API의 보고서 코드. 12월 결산 회사만 다룬다."""
-        return {
-            ("사업보고서", 12): "11011",
-            ("반기보고서", 6): "11012",
-            ("분기보고서", 3): "11013",
-            ("분기보고서", 9): "11014",
-        }.get((self.kind, self.month))
+    def quarter(self, fiscal_month: int) -> int | None:
+        """사업연도의 몇 분기에 끝나는 보고서인지. 결산월과 어긋나면 None."""
+        if not self.month:
+            return None
+        quarter = {3: 1, 6: 2, 9: 3, 0: 4}.get((self.month - fiscal_month) % 12)
+        return quarter if QUARTER_KINDS.get(quarter) == self.kind else None
 
 
 def parse_report_name(name: str) -> ReportName:
@@ -64,10 +64,29 @@ def group_id(corp_code: str, name: ReportName) -> str | None:
     return f"{corp_code}|{name.kind}|{name.period}"
 
 
-def period_group_id(corp_code: str, year: int, month: int) -> str:
-    """12월 결산 회사에서 그 달에 끝나는 기간의 정기보고서 묶음."""
-    kind = {3: "분기보고서", 6: "반기보고서", 9: "분기보고서", 12: "사업보고서"}[month]
-    return f"{corp_code}|{kind}|{year}.{month:02d}"
+def period_group_id(corp_code: str, quarter: int, year: int, month: int) -> str:
+    """사업연도의 그 분기에 끝나는 정기보고서 묶음. year와 month는 달력의 끝나는 달이다."""
+    return f"{corp_code}|{QUARTER_KINDS[quarter]}|{year}.{month:02d}"
+
+
+def fiscal_end(fiscal_year: int, quarter: int, fiscal_month: int) -> tuple[int, int]:
+    """사업연도의 분기가 끝나는 달력의 해와 달.
+
+    사업연도 이름은 더 많은 달이 든 해를 따른다. 11월 결산이면 2026년은 2026년 11월에,
+    3월 결산이면 2027년 3월에 끝난다. 6월 결산은 시작한 해를 쓴다.
+    """
+    year = fiscal_year if fiscal_month > 6 else fiscal_year + 1
+    months = year * 12 + fiscal_month - 1 - 3 * (4 - quarter)
+    return months // 12, months % 12 + 1
+
+
+def fiscal_quarter(year: int, month: int, fiscal_month: int) -> tuple[int, int]:
+    """fiscal_end의 반대. 달력의 끝나는 달에서 (사업연도, 분기)를 구한다."""
+    for fiscal_year in (year - 1, year, year + 1):
+        for quarter in QUARTER_KINDS:
+            if fiscal_end(fiscal_year, quarter, fiscal_month) == (year, month):
+                return fiscal_year, quarter
+    raise ValueError(f"{fiscal_month}월 결산 회사의 분기가 끝나는 달이 아닙니다: {year}.{month:02d}")
 
 
 def material_group_id(

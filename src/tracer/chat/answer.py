@@ -52,7 +52,7 @@ def ask(
     searcher: Searcher,
     llm: LLMClient,
 ) -> Reply:
-    latest = _latest_period(company.latest)
+    latest = calc.period_ending(company.latest)
     before = (
         f"{previous.period} {previous.basis} {previous.item} {previous.metric}"
         if previous
@@ -92,13 +92,20 @@ def ask(
         metric = "비율"
     elif metric == "비율":
         metric = "금액"
-    basis = parsed.basis or (previous.basis if previous else "연결")
     if parsed.period:
         period = parse_period(parsed.period)
     else:
         period = parse_period(previous.period) if previous else latest
+    stated = parsed.basis or (previous.basis if previous else None)
+    fs_div, guessed = calc.basis(period, stated)
+    basis = "별도" if fs_div == "OFS" else "연결"
     subject = Subject(item=item, metric=metric, period=period_code(period), basis=basis)
-    return _number(calc, subject, period, assumed=not (parsed.period or previous))
+    extra = []
+    if not (parsed.period or previous):
+        extra.append("기간을 말하지 않아 가장 최근 보고서로 답했습니다.")
+    if fs_div == "OFS":
+        extra += guessed
+    return _number(calc, subject, period, extra)
 
 
 def _check(answer: Question) -> str:
@@ -110,7 +117,7 @@ def _check(answer: Question) -> str:
     return ""
 
 
-def _number(calc: Calculator, subject: Subject, period: Period, assumed: bool) -> Reply:
+def _number(calc: Calculator, subject: Subject, period: Period, extra: list[str]) -> Reply:
     target = Target(
         subject.item, subject.metric, period, "OFS" if subject.basis == "별도" else "CFS"
     )
@@ -118,9 +125,7 @@ def _number(calc: Calculator, subject: Subject, period: Period, assumed: bool) -
         answer = look_up(calc, target)
     except NotFound as error:
         return Reply("받아 둔 공시에서 그 값을 찾지 못했습니다.", str(error), subject=subject)
-    notes = list(answer.notes)
-    if assumed:
-        notes.insert(0, "기간을 말하지 않아 가장 최근 보고서로 답했습니다.")
+    notes = [*extra, *answer.notes]
     return Reply(
         _sentence(answer, subject),
         " ".join(n if n.endswith(".") else f"{n}." for n in notes),
@@ -162,12 +167,6 @@ def _passages(question: str, search: str, previous: Subject | None, searcher: Se
         passages=True,
         search=search,
     )
-
-
-def _latest_period(text: str) -> Period:
-    year, month = map(int, text.split("."))
-    quarter = month // 3
-    return Period(year, quarter, quarter == 4)
 
 
 def period_code(period: Period) -> str:

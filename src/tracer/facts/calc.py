@@ -5,10 +5,17 @@
 """
 
 import re
-from dataclasses import dataclass
+from calendar import monthrange
+from dataclasses import dataclass, replace
 from decimal import Decimal
 
-from tracer.dart_core.versions import Filing, period_group_id, select_filing
+from tracer.dart_core.versions import (
+    Filing,
+    fiscal_end,
+    fiscal_quarter,
+    period_group_id,
+    select_filing,
+)
 from tracer.facts.accounts import ACCOUNTS
 from tracer.facts.model import Fact
 from tracer.store.repo import Repo
@@ -31,13 +38,11 @@ RATIOS = {
 
 @dataclass(frozen=True)
 class Period:
+    """사업연도의 분기. 달력의 날짜는 결산월을 아는 Calculator가 정한다."""
+
     year: int
     quarter: int
     cumulative: bool
-
-    @property
-    def end_date(self) -> str:
-        return f"{self.year}-{('03-31', '06-30', '09-30', '12-31')[self.quarter - 1]}"
 
     @property
     def period_type(self) -> str:
@@ -100,13 +105,52 @@ class Calculator:
         self.repo = repo
         self.corp_code = corp_code
         self.as_of = as_of  # YYYYMMDD
+        self.fiscal_month = repo.fiscal_month(corp_code) if repo else 12
+
+    def end_date(self, period: Period) -> str:
+        year, month = fiscal_end(period.year, period.quarter, self.fiscal_month)
+        return f"{year}-{month:02d}-{monthrange(year, month)[1]}"
+
+    def period_ending(self, text: str) -> Period:
+        """보고서명에 적힌 달(2026.09)에 끝나는 기간. 사업보고서면 한 해 전체다."""
+        year, quarter = fiscal_quarter(*map(int, text.split(".")), self.fiscal_month)
+        return Period(year, quarter, quarter == 4)
+
+    def basis(self, period: Period, stated: str | None = None) -> tuple[str, tuple[str, ...]]:
+        """연결(CFS)로 볼지 별도(OFS)로 볼지와, 적혀 있지 않아 짐작했을 때의 안내."""
+        if stated:
+            return ("OFS" if stated == "별도" else "CFS"), ()
+        try:
+            filing, _ = self.filing(period)
+        except NotFound:
+            filing = None
+        if filing and self._separate_only(filing):
+            return "OFS", ("연결재무제표를 내지 않는 회사라 별도 기준으로 보았습니다",)
+        return "CFS", ("연결 기준으로 보았습니다",)
+
+    def _separate_only(self, filing: Filing) -> bool:
+        number = filing.rcept_no
+        return self.repo.has_statement(number, "OFS") and not self.repo.has_statement(number, "CFS")
+
+    def _calendar_note(self, period: Period, at_end: bool) -> tuple[str, ...]:
+        if self.fiscal_month == 12:
+            return ()
+        year, month = fiscal_end(period.year, period.quarter, self.fiscal_month)
+        first = year * 12 + month - (3 * period.quarter if period.cumulative else 3)
+        when = f"{year}년 {month}월"
+        if at_end:
+            return (f"{self.fiscal_month}월 결산 회사라 {when} 말의 값으로 보았습니다",)
+        start = f"{first // 12}년 {first % 12 + 1}월"
+        return (f"{self.fiscal_month}월 결산 회사라 {start}부터 {when}까지로 보았습니다",)
 
     def filing(self, period: Period) -> tuple[Filing, tuple[str, ...]]:
         """그 기간을 다룬 보고서 중 작성일 기준 최신본과, 이후 정정 안내."""
-        group = period_group_id(self.corp_code, period.year, period.quarter * 3)
+        end = fiscal_end(period.year, period.quarter, self.fiscal_month)
+        group = period_group_id(self.corp_code, period.quarter, *end)
         selection = select_filing(self.repo.group_filings(group), self.as_of)
         if not selection.filing:
-            raise NotFound(f"{period} 보고서가 작성일까지 없습니다.")
+            until = "" if self.fiscal_month == 12 else f"({end[0]}년 {end[1]}월까지)"
+            raise NotFound(f"{period}{until} 보고서가 작성일까지 없습니다.")
         notes = tuple(
             f"작성일 뒤 {f.rcept_date}에 정정본이 나왔습니다 ({f.rcept_no})"
             for f in selection.later
@@ -114,21 +158,31 @@ class Calculator:
         return selection.filing, notes
 
     def amount(self, code: str, period: Period, fs_div: str = "CFS") -> Answer:
+        answer = self._amount(code, period, fs_div)
+        calendar = self._calendar_note(period, ACCOUNTS[code].is_balance)
+        return replace(answer, notes=calendar + answer.notes)
+
+    def _amount(self, code: str, period: Period, fs_div: str) -> Answer:
         account = ACCOUNTS[code]
         if not account.is_balance and period.quarter == 4 and not period.cumulative:
             return self._fourth_quarter(code, period, fs_div)
         filing, notes = self.filing(period)
         period_type = "기준일" if account.is_balance else period.period_type
-        fact = self.repo.fact(filing.rcept_no, code, fs_div, period_type, period.end_date)
+        fact = self.repo.fact(filing.rcept_no, code, fs_div, period_type, self.end_date(period))
+        if not fact and fs_div == "CFS" and self._separate_only(filing):
+            raise NotFound("이 보고서에는 연결재무제표가 없습니다.")
         if not fact:
             raise NotFound(f"{filing.rcept_no}에 {period} {account.name} 값이 없습니다.")
+        if not fact.span_id:
+            # 주석에 다른 뜻으로 달린 값이 섞일 수 있어 재무제표 표에서 확인된 값만 쓴다.
+            raise NotFound(f"{period} {account.name} 값을 {filing.rcept_no}의 표에서 확인하지 못했습니다.")
         formula = f"{account.name} {fact.value:,}원"
         return Answer(account.name, period, fs_div, fact.value, "원", formula, (fact,), notes=notes)
 
     def _fourth_quarter(self, code: str, period: Period, fs_div: str) -> Answer:
         """4분기 보고서는 따로 없으므로 연간에서 3분기 누적을 뺀다."""
-        year = self.amount(code, Period(period.year, 4, True), fs_div)
-        nine = self.amount(code, Period(period.year, 3, True), fs_div)
+        year = self._amount(code, Period(period.year, 4, True), fs_div)
+        nine = self._amount(code, Period(period.year, 3, True), fs_div)
         value = year.value - nine.value
         name = ACCOUNTS[code].name
         formula = f"연간 {year.value:,} - 3분기 누적 {nine.value:,} = {value:,}원"
@@ -155,9 +209,9 @@ class Calculator:
             return None
         fact = now.facts[0]
         printed = self.repo.fact(
-            fact.rcept_no, code, now.fs_div, fact.period_type, before_period.end_date
+            fact.rcept_no, code, now.fs_div, fact.period_type, self.end_date(before_period)
         )
-        if not printed:
+        if not printed or not printed.span_id:
             return None
         formula = f"{now.name} {printed.value:,}원"
         return Answer(
@@ -192,7 +246,7 @@ class Calculator:
             raise NotFound("누적 값은 직전 분기와 비교하지 않습니다")
         period = Period(period.year, period.quarter, False)
         now = self.amount(code, period, fs_div)
-        before = self.amount(code, period.quarter_before(), fs_div)
+        before = self._amount(code, period.quarter_before(), fs_div)
         return change(now, before, _merge(now.notes, before.notes))
 
 

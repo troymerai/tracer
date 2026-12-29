@@ -2,6 +2,7 @@
 
 tracer sync 259630                         공시 받기
 tracer parse 259630                        받은 공시를 문단, 표, 수치로 나누기
+tracer unread 259630                       읽지 못한 표 목록
 tracer show 259630 영업이익률 2026년3분기    수치 조회
 tracer verify 259630 초안.docx              초안 대조
 tracer app                                 브라우저 화면
@@ -9,7 +10,9 @@ tracer label                               라벨 검수 화면
 """
 
 import argparse
+import csv
 import sys
+from collections import Counter
 from datetime import date
 from pathlib import Path
 
@@ -19,6 +22,7 @@ from tracer.dart_core.sync import CompanyNotFound, sync_company
 from tracer.facts.calc import RATIOS, Answer, Calculator, NotFound, parse_period
 from tracer.facts.compare import Target, look_up
 from tracer.pipeline.ingest import ingest_company
+from tracer.pipeline.unread import unread_tables
 from tracer.store.repo import Repo
 
 
@@ -32,6 +36,8 @@ def main() -> int:
     sync.add_argument("--years", type=int, default=3, help="최근 몇 년치 (기본 3)")
     parse = commands.add_parser("parse", help="받은 공시를 나눠 DB에 저장")
     parse.add_argument("stock_code")
+    unread = commands.add_parser("unread", help="읽지 못한 표 목록을 CSV로 저장")
+    unread.add_argument("stock_code")
     show = commands.add_parser("show", help="수치 조회")
     show.add_argument("stock_code")
     show.add_argument("item", help="영업이익, 영업이익률, 매출액증가율 등")
@@ -55,7 +61,7 @@ def main() -> int:
     commands.add_parser("label", help="라벨 검수 화면 열기")
     args = parser.parse_args()
     run = {
-        "sync": run_sync, "parse": run_parse, "show": run_show, "verify": run_verify,
+        "sync": run_sync, "parse": run_parse, "unread": run_unread, "show": run_show, "verify": run_verify,
         "app": run_app, "label": run_label,
     }
     return run[args.command](args)
@@ -163,6 +169,27 @@ def run_parse(args) -> int:
     return 0
 
 
+def run_unread(args) -> int:
+    repo = Repo(DATA_DIR / "tracer.db")
+    try:
+        found = unread_tables(repo, args.stock_code)
+    finally:
+        repo.close()
+    path = DATA_DIR / "unread" / f"{args.stock_code}.csv"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # 엑셀에서 바로 열어도 한글이 깨지지 않는 인코딩이다.
+    with path.open("w", encoding="utf-8-sig", newline="") as file:
+        writer = csv.writer(file)
+        writer.writerow(["이유", "보고서", "접수일", "목차", "위치", "내용"])
+        writer.writerows(
+            (u.reason, u.report_name, u.rcept_date, u.toc, u.place, u.detail) for u in found
+        )
+    for reason, count in Counter(u.reason for u in found).most_common():
+        print(f"{reason}: {count}개")
+    print(f"목록 {len(found)}줄을 저장했습니다: {path}")
+    return 0
+
+
 def run_show(args) -> int:
     repo = Repo(DATA_DIR / "tracer.db")
     try:
@@ -171,19 +198,18 @@ def run_show(args) -> int:
             raise NotFound(f"받아 둔 공시가 없습니다. 먼저 tracer sync {args.stock_code}")
         item = args.item.replace(" ", "")
         metric = "비율" if item in RATIOS else "증가율" if item.endswith("증가율") else "금액"
-        target = Target(
-            item.removesuffix("증가율"),
-            metric,
-            parse_period(args.period),
-            "OFS" if args.separate else "CFS",
-        )
-        answer = look_up(Calculator(repo, corp_code, args.as_of), target)
+        calc = Calculator(repo, corp_code, args.as_of)
+        period = parse_period(args.period)
+        fs_div, assumed = calc.basis(period, "별도" if args.separate else None)
+        answer = look_up(calc, Target(item.removesuffix("증가율"), metric, period, fs_div))
     except (NotFound, ValueError) as error:
         print(error, file=sys.stderr)
         return 1
     finally:
         repo.close()
     print_answer(answer)
+    if fs_div == "OFS" and assumed:
+        print(f"안내: {assumed[0]}")
     return 0
 
 
@@ -206,7 +232,8 @@ def run_sync(args) -> int:
     repo = Repo(DATA_DIR / "tracer.db")
     client = DartClient(key, on_call=repo.log_call)
     try:
-        result = sync_company(client, repo, DATA_DIR, args.company, args.years, report=print)
+        result = sync_company(client, DATA_DIR, args.company, args.years, report=print)
+        repo.save_filings(result.items)
     except (DartError, CompanyNotFound) as error:
         print(f"멈췄습니다. {error}", file=sys.stderr)
         print("다시 실행하면 이미 받은 것은 건너뛰고 이어서 받습니다.", file=sys.stderr)
