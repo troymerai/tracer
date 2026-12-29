@@ -123,6 +123,8 @@ class Verifier:
         fs_div = "OFS" if claim.basis == "별도" else "CFS"
         if not claim.basis:
             notes.append("연결 기준으로 보았습니다")
+        if claim.metric in ("증가율", "손익 전환") and not claim.compared_with:
+            notes.append("비교 대상이 없어 전년 같은 기간과 견주었습니다")
         if claim.compared_with == "그 밖":
             return _unknown(claim, "전년 같은 기간이나 직전 분기와의 비교만 확인할 수 있습니다")
 
