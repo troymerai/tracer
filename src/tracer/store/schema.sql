@@ -1,6 +1,13 @@
 -- 받은 원본은 data/raw에 있고, 여기에는 다시 만들 수 있는 결과만 둔다.
 -- 예외는 api_call과 label이다.
 
+CREATE TABLE IF NOT EXISTS company (
+    corp_code    TEXT PRIMARY KEY,
+    stock_code   TEXT NOT NULL,
+    name         TEXT NOT NULL,
+    fiscal_month INTEGER NOT NULL       -- 결산월
+);
+
 CREATE TABLE IF NOT EXISTS filing (
     rcept_no         TEXT PRIMARY KEY,
     corp_code        TEXT NOT NULL,

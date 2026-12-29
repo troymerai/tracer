@@ -35,6 +35,19 @@ class Repo:
                 ),
             )
 
+    def save_company(self, corp_code: str, stock_code: str, name: str, fiscal_month: int) -> None:
+        with self.db:
+            self.db.execute(
+                "INSERT OR REPLACE INTO company VALUES (?, ?, ?, ?)",
+                (corp_code, stock_code, name, fiscal_month),
+            )
+
+    def fiscal_month(self, corp_code: str) -> int:
+        row = self.db.execute(
+            "SELECT fiscal_month FROM company WHERE corp_code = ?", (corp_code,)
+        ).fetchone()
+        return row[0] if row else 12
+
     def save_filings(self, items: list[dict]) -> None:
         """공시 목록 항목을 저장하고, 묶음마다 정정 순서를 다시 매긴다."""
         rows = []
@@ -175,6 +188,32 @@ class Repo:
             (rcept_no, account, fs_div, period_type, end_date),
         ).fetchone()
         return Fact(*row) if row else None
+
+    def has_statement(self, rcept_no: str, fs_div: str) -> bool:
+        """그 보고서에 연결(CFS)이나 별도(OFS) 재무제표 수치가 있는지."""
+        return bool(
+            self.db.execute(
+                "SELECT 1 FROM fact WHERE rcept_no = ? AND fs_div = ? LIMIT 1", (rcept_no, fs_div)
+            ).fetchone()
+        )
+
+    def parse_warnings(self, stock_code: str) -> list[tuple[str, str, str]]:
+        """(보고서명, 접수일, 문구). 공시를 나눌 때 남긴 기록이다."""
+        rows = self.db.execute(
+            "SELECT report_name, rcept_date, warnings FROM parse_run JOIN filing USING (rcept_no)"
+            " WHERE stock_code = ? ORDER BY rcept_no",
+            (stock_code,),
+        )
+        return [(name, day, text) for name, day, texts in rows for text in json.loads(texts)]
+
+    def unlinked_facts(self, stock_code: str) -> list[tuple]:
+        """원문 표에서 자리를 못 찾은 수치."""
+        return self.db.execute(
+            "SELECT report_name, rcept_date, rcept_no, label, period_type, end_date, fs_div"
+            " FROM fact JOIN filing USING (rcept_no)"
+            " WHERE stock_code = ? AND span_id IS NULL ORDER BY rcept_no, end_date, label",
+            (stock_code,),
+        ).fetchall()
 
     def filing_groups(self, stock_code: str) -> list[list[Filing]]:
         """정정 관계인 공시끼리 묶은 목록. 묶음을 모르는 공시는 혼자 둔다."""
