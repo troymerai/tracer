@@ -229,6 +229,45 @@ class Repo:
             (rcept_no, f"{rcept_no}#%"),
         ).fetchall()
 
+    def save_first_label(
+        self, item_id: str, labeler: str, verdict: str, evidence: list[str], seconds: float,
+        memo: str,
+    ) -> None:
+        """AI 답을 보기 전의 판정. 한 번 저장하면 바꾸지 못한다."""
+        with self.db:
+            self.db.execute(
+                "INSERT INTO label (item_id, labeler, first_verdict, evidence_spans, seconds,"
+                " memo, saved_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (
+                    item_id, labeler, verdict, json.dumps(evidence), seconds, memo,
+                    datetime.now().astimezone().isoformat(timespec="seconds"),
+                ),
+            )
+
+    def confirm_label(
+        self, item_id: str, labeler: str, verdict: str, evidence: list[str], memo: str
+    ) -> None:
+        with self.db:
+            self.db.execute(
+                "UPDATE label SET verdict = ?, evidence_spans = ?, memo = ?"
+                " WHERE item_id = ? AND labeler = ?",
+                (verdict, json.dumps(evidence), memo, item_id, labeler),
+            )
+
+    def labels(self, labeler: str) -> dict[str, dict]:
+        rows = self.db.execute(
+            "SELECT item_id, first_verdict, verdict, evidence_spans, seconds, memo FROM label"
+            " WHERE labeler = ?",
+            (labeler,),
+        )
+        return {
+            item: {
+                "first": first, "verdict": final, "evidence": json.loads(spans),
+                "seconds": seconds, "memo": memo,
+            }
+            for item, first, final, spans, seconds, memo in rows
+        }
+
     def set_group(self, rcept_no: str, group: str) -> None:
         with self.db:
             self.db.execute(

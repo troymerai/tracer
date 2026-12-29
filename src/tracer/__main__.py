@@ -5,6 +5,7 @@ tracer parse 259630                        받은 공시를 문단, 표, 수치�
 tracer show 259630 영업이익률 2026년3분기    수치 조회
 tracer verify 259630 초안.docx              초안 대조
 tracer app                                 브라우저 화면
+tracer label                               라벨 검수 화면
 """
 
 import argparse
@@ -51,10 +52,11 @@ def main() -> int:
     app = commands.add_parser("app", help="브라우저 화면 열기")
     app.add_argument("--port", type=int, default=8600)
     app.add_argument("--no-open", action="store_true", help="브라우저를 열지 않는다")
+    commands.add_parser("label", help="라벨 검수 화면 열기")
     args = parser.parse_args()
     run = {
         "sync": run_sync, "parse": run_parse, "show": run_show, "verify": run_verify,
-        "app": run_app,
+        "app": run_app, "label": run_label,
     }
     return run[args.command](args)
 
@@ -74,6 +76,18 @@ def run_app(args) -> int:
     # 같은 와이파이의 다른 기기에서도 접속하지 못하게 이 PC 주소에만 연다.
     uvicorn.run(create_app(), host="127.0.0.1", port=args.port, log_level="warning")
     return 0
+
+
+def run_label(args) -> int:
+    import subprocess
+
+    page = Path(__file__).with_name("app") / "label.py"
+    command = [sys.executable, "-m", "streamlit", "run", str(page)]
+    options = {
+        "server.address": "localhost", "server.port": 8601, "server.showEmailPrompt": "false",
+        "browser.gatherUsageStats": "false", "client.toolbarMode": "viewer",
+    }
+    return subprocess.call(command + [f"--{name}={value}" for name, value in options.items()])
 
 
 def run_verify(args) -> int:

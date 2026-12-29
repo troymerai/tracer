@@ -22,6 +22,7 @@ tracer = "tracer.__main__:main"
 dev = [
     "httpx2>=2.18.2",
     "pytest>=8",
+    "streamlit>=1.69.0",
 ]
 
 [build-system]

@@ -82,13 +82,16 @@ CREATE TABLE IF NOT EXISTS verdict (
     prompt_version TEXT
 );
 
+-- 사람이 단 정답. AI 초안은 data/labels에 따로 있다.
 CREATE TABLE IF NOT EXISTS label (
     item_id        TEXT NOT NULL,
     labeler        TEXT NOT NULL,
-    verdict        TEXT NOT NULL,
-    evidence_spans TEXT,
-    seconds        REAL,
-    memo           TEXT,
+    first_verdict  TEXT NOT NULL,       -- AI 답을 보기 전에 고른 판정
+    verdict        TEXT,                -- 확정한 판정. 아직이면 비어 있다
+    evidence_spans TEXT NOT NULL,       -- JSON 목록
+    seconds        REAL,                -- 첫 답을 저장하기까지 걸린 시간
+    memo           TEXT NOT NULL,
+    saved_at       TEXT NOT NULL,
     PRIMARY KEY (item_id, labeler)
 );
 
