@@ -20,7 +20,7 @@ from tracer.pipeline.verdict import OPINION, UNKNOWN, Findings, decide
 from tracer.retrieval.search import Chunk, Searcher, expand_query
 
 CLAIM_PROMPT = "claims_v1"
-JUDGE_PROMPT = "judge_v1"
+JUDGE_PROMPT = "judge_v2"
 TOP = 5
 
 # 3년치 공시만으로는 확인할 수 없는 말
@@ -87,7 +87,7 @@ class Verifier:
         context = [title, *(b for b in before if b != title)] if before else []
         claims = self._claims(text, context)
         for claim in claims:
-            result.claims.append(self._check(claim, text, context, first_period))
+            result.claims.append(self._check(claim, text, first_period))
         covered = {n for c in claims for n in _NUMBER.findall(c.quote)}
         numbers = _NUMBER.findall(_DATE_WORDS.sub(" ", text))
         result.unchecked_numbers = [n for n in numbers if n not in covered]
@@ -99,14 +99,14 @@ class Verifier:
         )
         return answer.claims
 
-    def _check(self, claim: Claim, text: str, context: list[str], first_period) -> ClaimResult:
+    def _check(self, claim: Claim, text: str, first_period) -> ClaimResult:
         if claim.kind == "의견":
             return ClaimResult(claim.quote, OPINION)
         if _BEYOND.search(claim.quote):
             return _unknown(claim, "받아 둔 3년치 공시로는 확인할 수 없는 기간입니다")
         if claim.kind == "재무수치":
             return self._number(claim, first_period)
-        return self._fact(claim, context)
+        return self._fact(claim, text)
 
     def _number(self, claim: Claim, first_period: Period | None) -> ClaimResult:
         notes = []
@@ -143,17 +143,18 @@ class Verifier:
             notes=(*notes, *(answer.notes if answer else ())),
         )
 
-    def _fact(self, claim: Claim, context: list[str]) -> ClaimResult:
-        chunks = self.searcher.search(claim.quote, TOP)
-        judgement = self._judge(claim, chunks, context)
+    def _fact(self, claim: Claim, text: str) -> ClaimResult:
+        # quote에는 "어느 토지의" 같은 말이 빠져 있을 수 있어 문장 전체로 찾는다.
+        chunks = self.searcher.search(text, TOP)
+        judgement = self._judge(claim, chunks, text)
         if judgement.label == "불충분":
-            # 부르는 말을 바꿔 한 번 더 찾는다. 새로 나온 근거가 있을 때만 다시 묻는다.
+            # 주장만으로, 부르는 말을 바꿔 한 번 더 찾는다. 새로 나온 근거가 있을 때만 다시 묻는다.
             seen = {(c.span_id, c.text) for c in chunks}
             more = self.searcher.search(expand_query(claim.quote), TOP * 2)
             fresh = [c for c in more if (c.span_id, c.text) not in seen][:TOP]
             if fresh:
                 chunks = fresh
-                judgement = self._judge(claim, chunks, context)
+                judgement = self._judge(claim, chunks, text)
         used = [chunks[int(name[1:]) - 1] for name in judgement.evidence]
         return ClaimResult(
             quote=claim.quote,
@@ -162,7 +163,7 @@ class Verifier:
             reason=judgement.reason,
         )
 
-    def _judge(self, claim: Claim, chunks: list[Chunk], context: list[str]) -> Judgement:
+    def _judge(self, claim: Claim, chunks: list[Chunk], text: str) -> Judgement:
         if not chunks:
             return Judgement(label="불충분", evidence=[], reason="관련된 공시 구간이 없습니다")
         names = {f"E{i}" for i in range(1, len(chunks) + 1)}
@@ -171,7 +172,10 @@ class Verifier:
             f"{f', 단위 {c.unit}' if c.unit else ''}\n{c.text}"
             for i, c in enumerate(chunks, 1)
         )
-        user = f"<주장>\n{claim.quote}\n</주장>\n<근거>\n{evidence}\n</근거>"
+        user = (
+            f"<문장>\n{text}\n</문장>\n<주장>\n{claim.quote}\n</주장>\n"
+            f"<근거>\n{evidence}\n</근거>"
+        )
 
         def check(answer: Judgement) -> str:
             if not set(answer.evidence) <= names:

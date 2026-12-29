@@ -164,6 +164,13 @@ def test_fact_is_judged_with_evidence(verify, label, verdict):
     assert "[E1]" in backend.asked[1]
 
 
+def test_subject_left_out_of_quote_is_still_used(verify):
+    text = "제4회 전환사채의 잔액은 남아 있지 않다."
+    results, backend = verify(text, claims(claim("잔액은 남아 있지 않다.")), judge("모순", "E1"))
+    assert results[0].claims[0].evidence == ("a#p-2",)
+    assert f"<문장>\n{text}\n</문장>" in backend.asked[1]
+
+
 def test_no_related_filing_needs_no_judgement(verify):
     text = "헝가리 부다페스트에 연구소를 열었다."
     results, backend = verify(text, claims(claim(text)))
@@ -234,24 +241,24 @@ def test_instructions_in_draft_stay_inside_the_data(verify):
 def test_same_request_is_reused(tmp_path):
     backend = FakeBackend(judge("불충분"))
     first = LLMClient(backend, cache_dir=tmp_path)
-    first.ask("judge_v1", "질문", Judgement)
-    first.ask("judge_v1", "질문", Judgement)
+    first.ask("judge_v2", "질문", Judgement)
+    first.ask("judge_v2", "질문", Judgement)
     second = LLMClient(backend, cache_dir=tmp_path)
-    second.ask("judge_v1", "질문", Judgement)
+    second.ask("judge_v2", "질문", Judgement)
     assert len(backend.asked) == 1
     assert (first.usage.reused, second.usage.calls, second.usage.reused) == (1, 0, 1)
 
 
 def test_nothing_is_written_without_cache_folder(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    LLMClient(FakeBackend(judge("불충분"))).ask("judge_v1", "질문", Judgement)
+    LLMClient(FakeBackend(judge("불충분"))).ask("judge_v2", "질문", Judgement)
     assert list(tmp_path.iterdir()) == []
 
 
 def test_bad_answer_twice_is_an_error():
     client = LLMClient(FakeBackend("엉뚱한 글", "{}"))
     with pytest.raises(LLMError):
-        client.ask("judge_v1", "질문", Judgement)
+        client.ask("judge_v2", "질문", Judgement)
 
 
 def test_cost():
