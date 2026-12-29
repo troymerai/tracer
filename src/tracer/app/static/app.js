@@ -289,6 +289,7 @@ function card() {
     if (all.length) box.append(make('p', '', `고친 문장 ${all.length - kept}개, 그대로 둔 문장 ${kept}개`));
     const cost = result.cost ? `, 약 $${result.cost}` : '';
     box.append(make('p', 'c', `${result.model}, 호출 ${result.calls}번${cost}`));
+    if (result.notice) box.append(make('p', 'c', result.notice));
     button('고친 초안 복사', async event => {
       const target = event.currentTarget;
       try {

@@ -156,6 +156,7 @@ def site(tmp_path, repo, searcher, monkeypatch):  # noqa: F811
     path = repo.db.execute("PRAGMA database_list").fetchone()[2]
     monkeypatch.setattr(server.Library, "repo", lambda self: server.Repo(server.Path(path)))
     monkeypatch.setattr(server.Library, "searcher", lambda self, *key: searcher)
+    monkeypatch.setattr(server, "connect_reranker", lambda: None)
     code = repo.db.execute(
         "SELECT stock_code FROM filing WHERE corp_code = ?", (MPLUS,)
     ).fetchone()[0]

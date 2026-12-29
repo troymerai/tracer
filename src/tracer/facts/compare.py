@@ -9,14 +9,15 @@ from dataclasses import dataclass, replace
 from decimal import ROUND_HALF_UP, Decimal
 
 from tracer.facts.accounts import find_account
-from tracer.facts.calc import RATIOS, Answer, Calculator, NotFound, Period
+from tracer.facts.calc import RATIOS, Answer, Calculator, NotFound, Period, change
 
 _SCALES = {
-    "조": Decimal(10**12), "억": Decimal(10**8), "천만": Decimal(10**7),
+    "조": Decimal(10**12), "천억": Decimal(10**11), "백억": Decimal(10**10), "십억": Decimal(10**9),
+    "억": Decimal(10**8), "천만": Decimal(10**7),
     "백만": Decimal(10**6), "만": Decimal(10**4), "천": Decimal(10**3), "": Decimal(1),
 }
-_PART = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*(조|억|천만|백만|만|천)?")
-_APPROX = re.compile(r"약|대략|가량|안팎|내외|정도|[가-힣]*\s*여\s*원|\d여|억여|만여|조여")
+_PART = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*(조|[천백십]?억|천만|백만|만|천)?")
+_APPROX = re.compile(r"약|대략|가량|쯤|안팎|내외|정도|[가-힣]*\s*여\s*원|\d여|억여|만여|조여")
 _LOSS = re.compile(r"손실|적자")
 _DOWN = re.compile(r"감소|줄|하락|축소|급감|내려|뒷걸음")
 
@@ -159,6 +160,125 @@ def compare_turn(calc: Calculator, target: Target, claimed: str) -> Comparison:
     except NotFound as error:
         return Comparison("확인 불가", None, reason=str(error))
     return Comparison("일치" if answer.status == claimed else "다름", answer)
+
+
+def pair(
+    calc: Calculator, item: str, period: Period, fs_div: str, against: Period | str
+) -> tuple[Answer, Answer]:
+    """견줄 두 값. against는 "전년 동기", "직전 분기"이거나 문장에 적힌 때다."""
+    year_ago = replace(period, year=period.year - 1)
+    if against == "직전 분기":
+        if period.cumulative and period.quarter != 1 and item in RATIOS:
+            raise NotFound("누적 값은 직전 분기와 비교하지 않습니다")
+        before = period.quarter_before()
+    else:
+        before = year_ago if against == "전년 동기" else against
+    if item in RATIOS:
+        now = calc.ratio(item, period, fs_div)
+        if before == year_ago:
+            return now, calc.ratio_year_before(item, period, fs_div)
+        return now, calc.ratio(item, before, fs_div)
+    account = find_account(item)
+    now = calc.amount(account.code, period, fs_div)
+    if before == year_ago:
+        return now, calc.year_before(account.code, period, fs_div)
+    same_length = (before.quarter, before.cumulative) == (period.quarter, period.cumulative)
+    if not (account.is_balance or same_length or not (before.cumulative or period.cumulative)):
+        raise NotFound("길이가 다른 기간끼리는 비교하지 않습니다")
+    return now, calc.amount(account.code, before, fs_div)
+
+
+def compare_pair(
+    calc: Calculator, item: str, kind: str, period: Period, fs_div: str,
+    against: Period | str, quantity: Quantity | None, up: bool, loss: bool, claimed: str,
+) -> Comparison:
+    """두 때의 값을 견주는 말. 증감, 증감액, 증가율, 흑자나 적자가 이어지거나 바뀐 것."""
+    try:
+        now, before = pair(calc, item, period, fs_div, against)
+    except NotFound as error:
+        return Comparison("확인 불가", None, reason=str(error))
+    if now.value is None or before.value is None:
+        return Comparison("확인 불가", now, reason=now.status or before.status)
+    answer = change(now, before, now.notes)
+    if item in RATIOS:
+        text = f"{before.value:,.2f}%에서 {now.value:,.2f}%"
+        answer = replace(
+            answer, value=None, status=text, formula=f"{now.formula}, 비교 {before.formula}"
+        )
+    sizes = (abs(now.value), abs(before.value)) if loss else (now.value, before.value)
+    if loss and max(now.value, before.value) >= 0:
+        return Comparison("다름", answer)  # 손실이 아닌 때가 있다
+    if kind == "손익":
+        if claimed == "흑자 지속":
+            return Comparison("일치" if min(sizes) > 0 else "다름", answer)
+        return Comparison("일치" if answer.status == claimed else "다름", answer)
+    moved = sizes[0] - sizes[1]
+    if kind == "증감":
+        return Comparison("일치" if moved and (moved > 0) == up else "다름", answer)
+    quantity = replace(quantity, value=quantity.value if up else -abs(quantity.value))
+    if kind == "증가율":
+        if sizes[1] <= 0:
+            return Comparison("확인 불가", answer, reason=answer.status)
+        moved = Decimal(moved) * 100 / Decimal(sizes[1])
+    if matches(quantity, moved):
+        return Comparison("일치", answer)
+    if quantity.approximate:
+        return Comparison("확인 불가", answer, reason="'약'이 붙은 숫자라 사람이 확인해야 합니다")
+    return Comparison("다름", answer)
+
+
+def compare_size(calc: Calculator, target: Target, quantity: Quantity, over: bool) -> Comparison:
+    """'1조 원을 넘었다'와 '흑자를 냈다'처럼 어떤 값보다 큰지 작은지를 말한 것."""
+    try:
+        answer = look_up(calc, target)
+    except NotFound as error:
+        return Comparison("확인 불가", None, reason=str(error))
+    if answer.value is None:
+        return Comparison("확인 불가", answer, reason=answer.status)
+    right = answer.value > quantity.value if over else answer.value < quantity.value
+    return Comparison("일치" if right else "다름", answer)
+
+
+def compare_share(
+    calc: Calculator, item: str, period: Period, fs_div: str, against: str, share: Quantity, loss: bool,
+    over: bool | None = None,
+) -> Comparison:
+    """'1년 전의 절반 수준', '세 배다'처럼 어림한 말. 앞뒤로 step까지는 같다고 본다. 손실이면 크기로 견준다.
+
+    over가 있으면 '두 배를 넘는다'(참)나 '절반에 못 미친다'(거짓)처럼 어느 쪽인지만 본다.
+    """
+    try:
+        now, before = pair(calc, item, period, fs_div, against)
+    except NotFound as error:
+        return Comparison("확인 불가", None, reason=str(error))
+    if now.value is None or before.value is None:
+        return Comparison("확인 불가", now, reason=now.status or before.status)
+    answer = change(now, before, now.notes)
+    sign = -1 if loss else 1
+    if before.value * sign <= 0 or now.value * sign < 0:
+        return Comparison("다름" if loss else "확인 불가", answer, reason=answer.status)
+    actual = Decimal(now.value) * 100 / Decimal(before.value)
+    if over is None:
+        right = abs(actual - share.value) <= share.step
+    else:
+        right = actual > share.value if over else actual < share.value
+    return Comparison("일치" if right else "다름", answer)
+
+
+def compare_band(calc: Calculator, target: Target, quantity: Quantity) -> Comparison:
+    """'1조 4,700억 원대'처럼 자릿수를 말한 것. 1조 4,700억 이상 1조 4,800억 미만이면 맞다."""
+    try:
+        answer = look_up(calc, target)
+    except NotFound as error:
+        return Comparison("확인 불가", None, reason=str(error))
+    if answer.value is None:
+        return Comparison("확인 불가", answer, reason=answer.status)
+    low, width = abs(quantity.value), quantity.step
+    while low and low % (width * 10) == 0:
+        width *= 10
+    same_side = not answer.value or (answer.value < 0) == (quantity.value < 0)
+    right = same_side and low <= abs(answer.value) < low + width
+    return Comparison("일치" if right else "다름", answer)
 
 
 def find_cause(calc: Calculator, target: Target, quantity: Quantity) -> str:

@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 Item = Literal[
     "매출액", "매출원가", "매출총이익", "판매비와관리비", "영업이익", "당기순이익",
@@ -33,6 +33,38 @@ class Judgement(Strict):
     label: Literal["지지", "모순", "불충분"]
     evidence: list[str]  # E1, E2
     reason: str
+
+
+class NumberPair(Strict):
+    claimed: str
+    filed: str
+    unit: str
+
+
+class Finding(Strict):
+    """근거에서 관련된 줄을 먼저 옮기고, 견준 다음에 고르게 한다."""
+
+    lines: list[str] = Field(max_length=4)
+    evidence: list[str]
+    compare: str
+    answer: Literal["맞다", "틀리다", "모른다"]
+    numbers: list[NumberPair]
+    reason: str
+
+
+class Second(Strict):
+    compare: str
+    claim: Literal["틀림", "나오지 않음", "맞음"]
+
+
+class Same(Strict):
+    compare: str
+    same: Literal["같음", "다름"]
+
+
+class Opinion(Strict):
+    why: str
+    kind: Literal["자료로 가림", "의견"]
 
 
 class Question(Strict):

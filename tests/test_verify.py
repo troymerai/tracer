@@ -51,6 +51,7 @@ def claim(quote, kind="사실", **fields):
 
 class FakeBackend:
     model = "fake"
+    local = False
 
     def __init__(self, *answers):
         self.answers = list(answers)
@@ -87,21 +88,9 @@ def verify(repo, searcher):  # noqa: F811
 
 def test_two_numbers_in_one_sentence(verify):
     text = "2026년 3분기 매출액은 359억 원으로 전년 동기보다 59.2% 감소했다."
-    results, backend = verify(
-        text,
-        claims(
-            claim(
-                "매출액은 359억 원", "재무수치", item="매출액", metric="금액",
-                value="359억 원", period="2026Q3",
-            ),
-            claim(
-                "전년 동기보다 59.2% 감소했다", "재무수치", item="매출액", metric="증가율",
-                value="59.2%", compared_with="전년 동기", period="2026Q3",
-            ),
-        ),
-    )
+    results, backend = verify(text)
     assert [c.verdict for c in results[0].claims] == [AGREES, AGREES]
-    assert len(backend.asked) == 1  # 숫자는 모델에 판정을 맡기지 않는다
+    assert backend.asked == []  # 코드가 읽을 수 있는 문장은 모델에 묻지 않는다
     assert results[0].unchecked_numbers == []
 
 
@@ -140,6 +129,13 @@ def test_loss_in_words(verify):
             )
         ),
     )
+    assert results[0].claims[0].verdict == AGREES
+
+
+def test_model_value_without_a_number_is_a_direction(verify):
+    said = "2026년 3분기 매출액은 급히 줄었다"
+    item = claim(said, "재무수치", item="매출액", metric="증가율", value="급히 줄었다", period="2026Q3", compared_with="전년 동기")
+    results, _ = verify(said + ".", claims(item))
     assert results[0].claims[0].verdict == AGREES
 
 
@@ -305,8 +301,9 @@ def test_search_prefers_recent_copy_of_repeated_text():
 def test_long_pieces_are_cut_without_losing_text():
     rows = ["구분 | 금액", *(f"항목{i} | {i}" for i in range(200))]
     pieces = split_table("\n".join(rows))
-    assert all(p.startswith("구분 | 금액") and len(p) <= 620 for p in pieces)
-    assert [line for p in pieces for line in p.split("\n")[1:]] == rows[1:]
+    assert all(p.startswith("구분 | 금액") and len(p) <= 620 for p, _, _ in pieces)
+    assert [line for p, _, _ in pieces for line in p.split("\n")[1:]] == rows[1:]
+    assert all(rows[max(first, 1) : last] == p.split("\n")[1:] for p, first, last in pieces)
     text = "가나다라마바사 아자차카타파하입니다. " * 100
     assert "".join(split_text(text)).replace(" ", "") == text.replace(" ", "")
 
@@ -359,3 +356,35 @@ def test_zip_that_is_not_word():
         archive.writestr("a.txt", "x")
     with pytest.raises(DraftError, match="Word 문서가 아닙니다"):
         extract_text("a.docx", buffer.getvalue())
+
+
+class LocalBackend(FakeBackend):
+    """여러 물음을 함께 받아서, 답을 차례가 아니라 물음의 종류로 고른다."""
+
+    local = True
+
+    def complete(self, system, user, name, schema, sample=0, think=False):
+        self.asked.append((name, sample))
+        return Reply(json.dumps(dict(self.answers)[name], ensure_ascii=False))
+
+
+def test_local_model_gets_its_own_questions(repo, searcher):  # noqa: F811
+    text = "회사는 2026년 1월 자기주식 100,000주를 소각했다."
+    backend = LocalBackend(
+        ("ClaimList", claims(claim(text))),
+        ("Finding", {
+            "lines": ["자기주식 116,872주를 이익소각하였습니다"], "evidence": ["E1"], "compare": "",
+            "answer": "맞다", "reason": "이유",
+            "numbers": [{"claimed": "100,000주", "filed": "116,872", "unit": "주"}],
+        }),
+    )
+    [result] = Verifier(Calculator(repo, MPLUS, "20261225"), searcher, LLMClient(backend)).run(text)
+    assert result.claims[0].verdict == OPPOSITE
+    assert sorted(backend.asked) == [("ClaimList", 0), *(("Finding", n) for n in (1, 2, 3))]
+
+
+def test_sentences_that_cannot_be_checked(verify):
+    for text in ("회사는 2009년에 자기주식을 소각했다.", "회사는 그 단지를 일찍 준공했다."):
+        results, backend = verify(text, claims(claim(text)))
+        assert results[0].claims[0].verdict == UNKNOWN
+        assert len(backend.asked) == 1

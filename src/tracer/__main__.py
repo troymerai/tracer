@@ -103,6 +103,7 @@ def run_verify(args) -> int:
     from tracer.llm.client import LLMClient, LLMUnavailable
     from tracer.llm.models import choose, connect
     from tracer.pipeline.verify import Verifier
+    from tracer.retrieval.rerank import OFF, connect_reranker
     from tracer.retrieval.search import Searcher, load_chunks
 
     repo = Repo(DATA_DIR / "tracer.db")
@@ -115,7 +116,10 @@ def run_verify(args) -> int:
         choice = choose(args.model)
         llm = LLMClient(connect(choice), args.max_calls, cache)
         print(choice.notice)
-        searcher = Searcher(load_chunks(repo, args.stock_code, args.as_of))
+        reranker = connect_reranker()
+        if not reranker:
+            print(OFF)
+        searcher = Searcher(load_chunks(repo, args.stock_code, args.as_of), rerank=reranker)
         Verifier(Calculator(repo, corp_code, args.as_of), searcher, llm).run(text, print_sentence)
     except (ConfigError, DraftError, LLMUnavailable, NotFound, OSError) as error:
         print(error, file=sys.stderr)

@@ -35,7 +35,7 @@ ACCOUNTS = {
         ),
         Account(
             "operating_income", "영업이익", False, ("dart_OperatingIncomeLoss",),
-            ("영업이익", "영업손실", "영업손익"),
+            ("영업이익", "영업손실", "영업손익", "영업적자"),
         ),
         Account(
             "net_income", "당기순이익", False, ("ifrs-full_ProfitLoss",),

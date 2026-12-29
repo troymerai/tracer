@@ -9,7 +9,7 @@ import pytest
 
 from tracer.config import ConfigError
 from tracer.llm import models
-from tracer.llm.client import LLMClient, LLMUnavailable, Reply
+from tracer.llm.client import SAMPLE_TEMPERATURE, THINK_TOKENS, LLMClient, LLMUnavailable, Reply
 from tracer.llm.models import CHOICES, choose, connect
 from tracer.llm.schemas import Judgement
 
@@ -70,10 +70,10 @@ def server(settings):
 
 
 def test_choice_comes_from_option_then_setting_then_default(settings):
-    assert choose().name == "gpt-6-luna"
-    settings["LLM_MODEL"] = "Qwen3.5-9B"
     assert choose().name == "qwen3.5-9b"
-    assert choose("gpt-6-luna").name == "gpt-6-luna"
+    settings["LLM_MODEL"] = "GPT-6-Luna"
+    assert choose().name == "gpt-6-luna"
+    assert choose("qwen3.5-9b").name == "qwen3.5-9b"
     with pytest.raises(ConfigError, match="gpt-6-luna, qwen3.5-9b"):
         choose("gpt-9")
 
@@ -90,6 +90,18 @@ def test_local_model_answers_and_never_sees_openai_key(settings, server):
     assert body["chat_template_kwargs"] == {"enable_thinking": False}
     assert body["response_format"]["json_schema"]["strict"] is True
     assert not any("sk-secret" in auth for _, auth, _ in server)
+
+
+def test_thinking_is_only_asked_of_the_local_model(settings, server):
+    client = LLMClient(connect(CHOICES["qwen3.5-9b"]))
+    client.ask("judge_v3", "질문", Judgement, think=True)
+    client.ask("judge_v3", "질문", Judgement, sample=1)
+    client.ask("judge_v3", "질문", Judgement)
+    thought, varied, plain = (body for _, _, body in server[-3:])
+    assert thought["chat_template_kwargs"] == {"enable_thinking": True}
+    assert thought["thinking_token_budget"] == THINK_TOKENS
+    assert (varied["seed"], varied["temperature"]) == (1, SAMPLE_TEMPERATURE)
+    assert plain["temperature"] == 0 and "seed" not in plain
 
 
 def test_local_server_off_is_an_error_not_a_switch(settings):

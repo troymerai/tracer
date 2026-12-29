@@ -15,6 +15,8 @@ from pydantic import BaseModel, ValidationError
 
 PROMPTS = Path(__file__).with_name("prompts")
 MAX_OUTPUT_TOKENS = 4000
+SAMPLE_TEMPERATURE = 0.3  # 같은 것을 여러 번 물을 때만 쓴다
+THINK_TOKENS = 1500  # 로컬 모델이 답하기 전에 생각하는 길이
 
 # 100만 토큰당 달러 (입력, 출력). 2026-12-25에 OpenAI 가격표에서 확인했다.
 PRICES = {
@@ -43,8 +45,11 @@ class Reply:
 
 class Backend(Protocol):
     model: str
+    local: bool  # 이 PC에서 도는 작은 모델이면 참. 지시문을 다르게 쓴다
 
-    def complete(self, system: str, user: str, name: str, schema: dict) -> Reply: ...
+    def complete(
+        self, system: str, user: str, name: str, schema: dict, sample: int = 0, think: bool = False
+    ) -> Reply: ...
 
 
 class OpenAIBackend:
@@ -65,6 +70,7 @@ class OpenAIBackend:
             else None,
         )
         self.model = model
+        self.local = local
         self._options = options
 
     def check(self) -> None:
@@ -81,10 +87,19 @@ class OpenAIBackend:
                 f"로컬 서버에 {self.model} 모델이 없습니다 (있는 모델: {', '.join(names) or '없음'})."
             )
 
-    def complete(self, system: str, user: str, name: str, schema: dict) -> Reply:
-        api = self._openai
+    def complete(
+        self, system: str, user: str, name: str, schema: dict, sample: int = 0, think: bool = False
+    ) -> Reply:
+        api, client, limit = self._openai, self._client, MAX_OUTPUT_TOKENS
+        varied = {"temperature": SAMPLE_TEMPERATURE, "seed": sample} if sample else {}
+        if think and self.local:
+            client, limit = client.with_options(timeout=600), MAX_OUTPUT_TOKENS + THINK_TOKENS
+            varied["extra_body"] = {
+                "chat_template_kwargs": {"enable_thinking": True},
+                "thinking_token_budget": THINK_TOKENS,
+            }
         try:
-            response = self._client.chat.completions.create(
+            response = client.chat.completions.create(
                 model=self.model,
                 messages=[
                     {"role": "system", "content": system},
@@ -94,8 +109,8 @@ class OpenAIBackend:
                     "type": "json_schema",
                     "json_schema": {"name": name, "schema": schema, "strict": True},
                 },
-                max_completion_tokens=MAX_OUTPUT_TOKENS,
-                **self._options,
+                max_completion_tokens=limit,
+                **{**self._options, **varied},
             )
         except api.BadRequestError as error:
             raise LLMError(f"모델이 요청을 거절함 ({error.code})") from None
@@ -139,14 +154,19 @@ class LLMClient:
         user: str,
         answer_type: type[T],
         check: Callable[[T], str] = lambda answer: "",
+        sample: int = 0,
+        think: bool = False,
     ) -> T:
         """답의 모양과 내용을 검사하고, 틀리면 이유를 붙여 한 번만 다시 묻는다.
+
+        sample이 0이면 늘 같은 답을, 1부터는 번호마다 조금씩 다른 답을 받는다.
+        think면 로컬 모델이 길게 생각하고 답한다. 몇 배 느리다.
 
         check는 문제가 있으면 그 내용을, 없으면 빈 글을 돌려준다.
         """
         system = (PROMPTS / f"{prompt}.md").read_text(encoding="utf-8")
         schema = answer_type.model_json_schema()
-        key = self._key(prompt, system, user, schema)
+        key = self._key(prompt, system, user, schema, sample, think)
         saved = self._load(key)
         if saved is not None:
             self.usage.reused += 1
@@ -157,7 +177,7 @@ class LLMClient:
             message = user
             if problem:
                 message += f"\n\n앞선 답은 다음 문제로 쓸 수 없다. 고쳐서 다시 답한다: {problem}"
-            text = self._call(system, message, answer_type.__name__, schema)
+            text = self._call(system, message, answer_type.__name__, schema, sample, think)
             try:
                 answer = answer_type.model_validate_json(text)
             except ValidationError:
@@ -169,17 +189,26 @@ class LLMClient:
                 return answer
         raise LLMError(f"모델의 답을 쓸 수 없음: {problem}")
 
-    def _call(self, system: str, user: str, name: str, schema: dict) -> str:
+    def _call(
+        self, system: str, user: str, name: str, schema: dict, sample: int, think: bool
+    ) -> str:
         if self.usage.calls >= self.max_calls:
             raise LLMUnavailable(f"호출 한도 {self.max_calls}번에 닿음")
         self.usage.calls += 1
-        reply = self.backend.complete(system, user, name, schema)
+        more = {"sample": sample} if sample else {}
+        if think:
+            more["think"] = True
+        reply = self.backend.complete(system, user, name, schema, **more)
         self.usage.input_tokens += reply.input_tokens
         self.usage.output_tokens += reply.output_tokens
         return reply.text
 
-    def _key(self, prompt: str, system: str, user: str, schema: dict) -> str:
+    def _key(
+        self, prompt: str, system: str, user: str, schema: dict, sample: int, think: bool
+    ) -> str:
         parts = [self.backend.model, prompt, system, user, schema]
+        parts += [SAMPLE_TEMPERATURE, sample] if sample else []
+        parts += [f"think{THINK_TOKENS}"] if think else []
         return hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()
 
     def _load(self, key: str) -> str | None:

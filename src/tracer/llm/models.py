@@ -27,7 +27,7 @@ CHOICES = {
         ModelChoice("qwen3.5-9b", "로컬 Qwen3.5-9B", local=True),
     )
 }
-DEFAULT = "gpt-6-luna"
+DEFAULT = "qwen3.5-9b"
 OPENAI_URL = "https://api.openai.com/v1"
 LOCAL_URL = "http://localhost:8000/v1"
 LOCAL_MODEL = "Qwen/Qwen3.5-9B"

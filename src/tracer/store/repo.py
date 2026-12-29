@@ -49,6 +49,12 @@ class Repo:
         ).fetchone()
         return row[0] if row else 12
 
+    def company_name(self, corp_code: str) -> str:
+        row = self.db.execute(
+            "SELECT name FROM company WHERE corp_code = ?", (corp_code,)
+        ).fetchone()
+        return row[0] if row else ""
+
     def save_filings(self, items: list[dict]) -> None:
         """공시 목록 항목을 저장하고, 묶음마다 정정 순서를 다시 매긴다."""
         rows = []
@@ -287,6 +293,33 @@ class Repo:
             " WHERE rcept_no = ? AND kind IN ('문단', '표') AND span_id LIKE ? ORDER BY rowid",
             (rcept_no, f"{rcept_no}#%"),
         ).fetchall()
+
+    def table_rows(self, table_id: str) -> list[list[tuple[str, str, str]]]:
+        """표의 값 칸을 줄마다 (값, 행 이름, 열 이름)으로 준다."""
+        rows: dict[str, list[tuple[str, str, str]]] = {}
+        found = self.db.execute(
+            "SELECT span_id, text, row_header, col_header FROM span"
+            " WHERE span_id > ? AND span_id < ? AND kind = '셀' ORDER BY rowid",
+            (f"{table_id}#r", f"{table_id}#s"),
+        )
+        for span_id, text, row, col in found:
+            number = span_id.rpartition("#r")[2].partition("c")[0]
+            rows.setdefault(number, []).append((text, row or "", col or ""))
+        return list(rows.values())
+
+    def filing_cells(self, rcept_no: str) -> dict[str, list[list[tuple[str, str, str]]]]:
+        """보고서 한 건의 표마다, 줄마다 (값, 행 이름, 열 이름)."""
+        tables: dict[str, dict[str, list[tuple[str, str, str]]]] = {}
+        found = self.db.execute(
+            "SELECT span_id, text, row_header, col_header FROM span"
+            " WHERE span_id > ? AND span_id < ? AND kind = '셀' ORDER BY rowid",
+            (f"{rcept_no}#", f"{rcept_no}$"),
+        )
+        for span_id, text, row, col in found:
+            table, _, place = span_id.rpartition("#r")
+            number = place.partition("c")[0]
+            tables.setdefault(table, {}).setdefault(number, []).append((text, row or "", col or ""))
+        return {table: list(rows.values()) for table, rows in tables.items()}
 
     def save_first_label(
         self, item_id: str, labeler: str, verdict: str, evidence: list[str], seconds: float,

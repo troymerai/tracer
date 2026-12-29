@@ -2,14 +2,24 @@
 
 import re
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from decimal import Decimal
+from difflib import SequenceMatcher
 
+from tracer.drafts.names import called, written_as
 from tracer.drafts.sentences import Sentence, split_sentences
-from tracer.facts.calc import Answer, Calculator, Period, parse_period
+from tracer.facts.accounts import find_account
+from tracer.facts.calc import RATIOS, Answer, Calculator, Period, parse_period
 from tracer.facts.compare import (
     TURNS,
+    Comparison,
+    Quantity,
     Target,
+    compare_band,
+    compare_pair,
     compare_quantity,
+    compare_share,
+    compare_size,
     compare_turn,
     parse_quantity,
     rewrite,
@@ -17,15 +27,32 @@ from tracer.facts.compare import (
 )
 from tracer.llm.client import LLMClient, LLMError, LLMUnavailable
 from tracer.llm.schemas import Claim, ClaimList, Judgement
+from tracer.pipeline.local import LocalJudge, in_digits, is_opinion
+from tracer.pipeline.read import NumberClaim, read_numbers, split_clauses
 from tracer.pipeline.verdict import OPINION, UNKNOWN, Findings, decide
 from tracer.retrieval.search import Chunk, Searcher, expand_query
+from tracer.retrieval.tables import describe, in_eok
 
 CLAIM_PROMPT = "claims_v3"
 JUDGE_PROMPT = "judge_v3"
-TOP = 5
+TOP = 5  # 모델에 주는 근거 수. 7개로 늘리면 헷갈려서 더 틀린다
 
 # 3년치 공시만으로는 확인할 수 없는 말
+# "의사들 사이에서 쓰기 편하기로 이름나 있다"
+_REPUTE = re.compile(
+    r"이름나|이름난|소문[이나난]|입소문|정평|평판"
+    r"|(?:고객|소비자|사용자|이용자|의사|업계|시장|전문가)[^,.]{0,20}(?:평가|호평)[를을]?\s[^,.]{0,12}받"
+    r"|(?:평가|호평)[를을]\s[^,.]{0,4}(?:고객|소비자|사용자|이용자|의사|업계|시장|전문가)[^,.]{0,8}받"
+)
+_LOVED = re.compile(r"(?<![가-힣])(?:믿고\s*[쓰쓸찾맡]|믿을\s*만|사랑받|인기를\s*끌)")
+_PRAISE = re.compile(
+    r"(?<![가-힣])(?:믿음직|신뢰|인기|꼭\s*필요|만족|뛰어나|뛰어난|훌륭|탁월|독보적|최고의|매력|유망|편리|친절|아름다|멋[지진]|재미)"
+)
 _BEYOND = re.compile(r"사상\s*최[대고저]|역대|창사\s*이래|창립\s*이래|상장\s*이래")
+_YEAR = re.compile(r"((?:19|20)\d{2})\s*년")
+# 앞 문장이 없으면 무엇을 가리키는지 알 수 없는 말
+_POINTING = re.compile(r"^(?:\S+\s+)?(?:그|이|해당)\s+(?!회사|기간|밖|외|중|후|때|가운데|결과)[가-힣]+")
+KEPT_YEARS = 3  # 받아 두는 공시의 햇수
 _PERIOD = re.compile(
     r"20\d{2}\s*년\s*(?:[1-4]\s*분기(?:\s*누적)?|상반기|연간)?|20\d{2}\s*Q[1-4]", re.I
 )
@@ -62,6 +89,9 @@ class Verifier:
         self.calc = calc
         self.searcher = searcher
         self.llm = llm
+        self.sample = 0  # 1부터는 번호마다 조금씩 다른 답을 받는다
+        name = calc.repo.company_name(calc.corp_code) if calc.repo else ""
+        self.names = tuple({n for n in (name, re.sub(r"\(주\)|㈜|주식회사", "", name).strip()) if n})
 
     def run(
         self, text: str, report: Callable[[SentenceResult], None] = lambda result: None
@@ -89,32 +119,143 @@ class Verifier:
     def _sentence(self, result, title: str, before: list[str], first_period) -> None:
         text = result.sentence.text
         context = [title, *(b for b in before if b != title)] if before else []
-        claims = self._claims(text, context)
-        for claim in claims:
-            result.claims.append(self._check(claim, text, first_period))
-        covered = {n for c in claims for n in _NUMBER.findall(c.quote)}
+        read, left = self._read(text)
+        checked = [self._read_number(c, first_period) for c in read]
+        if left:
+            for claim in self._claims(text, context):
+                if not any(_same_part(claim.quote, c.quote) for c in read):
+                    checked.append(self._check(claim, text, first_period, not context))
+        result.claims = checked
+        covered = {n for c in checked for n in _NUMBER.findall(c.quote)}
         numbers = _NUMBER.findall(_DATE_WORDS.sub(" ", text))
         result.unchecked_numbers = [n for n in numbers if n not in covered]
 
+    def _read(self, text: str) -> tuple[list[NumberClaim], bool]:
+        """코드로 읽은 주장과, 모델에 물을 말이 남았는지."""
+        month = self.calc.fiscal_month
+        names = self._names(text)
+        whole = read_numbers(text, names, month)
+        if whole:
+            return whole, False
+        found: list[NumberClaim] = []
+        left = False
+        for start, end in split_clauses(text):
+            # 앞에서 못 읽은 말이 뒤 마디의 매출이 무엇인지 정할 수 있어, 앞에서부터 읽힌 데까지만 쓴다.
+            claims = None if left else read_numbers(text[start:end], names, month)
+            if claims is None:
+                left = True
+                continue
+            if found:
+                claims = [
+                    replace(
+                        c, period=c.period or found[-1].period, basis=c.basis or found[-1].basis
+                    )
+                    for c in claims
+                ]
+            found += claims
+        return found, left
+
+    def _names(self, text: str) -> tuple[str, ...]:
+        """공시에 적힌 회사 이름과, 이 문장에서 회사를 부르는 말."""
+        return tuple(dict.fromkeys((*self.names, *called(text, self.names))))
+
     def _claims(self, text: str, context: list[str]) -> list[Claim]:
         user = f"<참고>\n{chr(10).join(context)}\n</참고>\n<문장>\n{text}\n</문장>"
-        answer = self.llm.ask(
-            CLAIM_PROMPT, user, ClaimList, lambda a: check_claims(a, text, context)
-        )
-        return answer.claims
+        try:
+            answer = self.llm.ask(
+                CLAIM_PROMPT, user, ClaimList, lambda a: check_claims(tidy(a, text), text, context)
+            )
+        except LLMError:
+            if not self.llm.backend.local:
+                raise
+            return [_whole(text)]  # 나누지 못하면 문장 전체를 주장 하나로 본다
+        claims = tidy(answer, text).claims
+        # "19.55%를 가진 자회사가 순이익을 냈다"를 나누면서 순이익이 19.55%라고 하기도 한다
+        crossed = any(c.kind == "재무수치" and re.search(r"\d", c.value or "")
+                      and _squeeze(c.value) not in _squeeze(c.quote) for c in claims)
+        if self.llm.backend.local and crossed:
+            claims = [claims[0].model_copy(update={"kind": "사실"})]
+        if self.llm.backend.local and len(claims) == 1 and claims[0].kind == "사실":
+            # 작은 모델은 "하역"처럼 한 낱말만 옮기기도 한다. 주장이 하나면 문장 전체를 본다.
+            claims = [claims[0].model_copy(update={"quote": text.strip()})]
+        if not claims and self.llm.backend.local and re.search(r"다\s*\.?$", text.strip()):
+            # 작은 모델은 평가하는 말을 두고 빈 답을 주기도 한다. 의견이라고 해 두면 _check에서 다시 묻는다.
+            claims = [_whole(text).model_copy(update={"kind": "의견"})]
+        return claims
 
-    def _check(self, claim: Claim, text: str, first_period) -> ClaimResult:
+    def _check(self, claim: Claim, text: str, first_period, alone: bool) -> ClaimResult:
+        if self.llm.backend.local and _REPUTE.search(claim.quote):
+            return _unknown(claim, "다른 사람들의 평판은 공시에 나오지 않습니다")
+        if self.llm.backend.local and _LOVED.search(claim.quote):
+            return ClaimResult(claim.quote, OPINION)
         if claim.kind == "의견":
+            if not self.llm.backend.local or is_opinion(self.llm, text, self.sample):
+                return ClaimResult(claim.quote, OPINION)
+            claim = claim.model_copy(update={"kind": "사실"})
+        elif self.llm.backend.local and _PRAISE.search(claim.quote) and is_opinion(self.llm, text, self.sample):
             return ClaimResult(claim.quote, OPINION)
         if _BEYOND.search(claim.quote):
             return _unknown(claim, "받아 둔 3년치 공시로는 확인할 수 없는 기간입니다")
         if claim.kind == "재무수치":
-            return self._number(claim, first_period)
+            unread = claim.metric != "손익 전환" and parse_quantity(claim.value or "") is None
+            if not (self.llm.backend.local and unread and not _MOVED.search(claim.quote)):
+                return self._number(claim, first_period)
+            claim = claim.model_copy(update={"quote": text.strip()})  # "5분의 1"은 근거를 보고 가린다
+        if alone and _POINTING.search(text):
+            return _unknown(claim, "앞 문장이 없어 무엇을 가리키는지 알 수 없습니다")
         return self._fact(claim, text)
+
+    def _read_number(self, claim: NumberClaim, first_period: Period | None) -> ClaimResult:
+        """코드가 읽은 주장을 공시 값과 견준다."""
+        notes = []
+        period = claim.period or first_period
+        if period is None:
+            return _unknown(claim, "어느 기간의 숫자인지 알 수 없습니다")
+        if not claim.period:
+            notes.append(f"기간이 없어 {period}로 보았습니다")
+        fs_div, assumed = self.calc.basis(period, claim.basis)
+        notes += assumed
+        quantity = claim.quantity
+        near = claim.against in ("전년 동기", "직전 분기")
+        if claim.kind in ("금액", "비율") or (claim.kind == "증가율" and near and not claim.loss):
+            down = claim.loss if claim.kind == "금액" else claim.kind == "증가율" and not claim.up
+            if down:
+                quantity = replace(quantity, value=-abs(quantity.value))
+            target = Target(
+                claim.item, claim.kind, period, fs_div, claim.against if near else "전년 동기"
+            )
+            compared = compare_quantity(self.calc, target, quantity)
+        elif claim.kind == "배수":
+            target = Target(claim.item, "증가율", period, fs_div, claim.against)
+            compared = compare_size(self.calc, target, quantity, claim.up)
+        elif claim.kind == "범위":
+            if claim.loss:
+                quantity = replace(quantity, value=-abs(quantity.value))
+            target = Target(claim.item, "비율" if claim.item in RATIOS else "금액", period, fs_div)
+            compared = compare_band(self.calc, target, quantity)
+        elif claim.kind in ("몇 배쯤", "손실 배수"):
+            compared = compare_share(
+                self.calc, claim.item, period, fs_div, claim.against, quantity, claim.loss,
+                claim.up if claim.kind == "손실 배수" else None,
+            )
+        elif claim.kind == "크기" or claim.value in ("흑자", "적자"):
+            line = quantity or Quantity(Decimal(0), "원", Decimal(1))
+            over = claim.up if quantity else claim.value == "흑자"
+            if claim.loss and quantity:  # 영업손실이 100억 원을 넘었다
+                line, over = replace(line, value=-line.value), not over
+            metric = "비율" if claim.item in RATIOS else "금액"
+            target = Target(claim.item, metric, period, fs_div)
+            compared = compare_size(self.calc, target, line, over)
+        else:
+            compared = compare_pair(
+                self.calc, claim.item, claim.kind, period, fs_div, claim.against, quantity,
+                claim.up, claim.loss, claim.value,
+            )
+        return _number_result(claim, claim.value, quantity, compared, notes)
 
     def _number(self, claim: Claim, first_period: Period | None) -> ClaimResult:
         notes = []
-        fixed = ""
+        quantity = None
         period = parse_period(claim.period) if claim.period else first_period
         if period is None:
             return _unknown(claim, "어느 기간의 숫자인지 알 수 없습니다")
@@ -132,44 +273,39 @@ class Verifier:
         )
         if claim.metric == "손익 전환":
             compared = compare_turn(self.calc, target, claim.value)
+        elif claim.metric == "증가율" and not re.search(r"\d", claim.value or "") and (
+            moved := _MOVED.search(claim.quote)
+        ):  # 모델이 "조금 줄었다"를 값으로 적기도 한다
+            compared = compare_pair(
+                self.calc, claim.item, "증감", period, fs_div, target.against, None,
+                moved.lastgroup == "up", bool(re.search(r"손실|적자", claim.quote)), "",
+            )
         else:
             quantity = parse_quantity(claim.value)
             if quantity is None:
                 return _unknown(claim, "원이나 %가 아닌 숫자입니다")
             quantity = signed(quantity, claim.quote, claim.metric == "증가율")
             compared = compare_quantity(self.calc, target, quantity)
-            growing = claim.metric == "증가율" and quantity.value > 0
-            # "8% 늘었다"인데 실제로는 줄었으면 숫자만 바꿔서는 안 된다.
-            if compared.result == "다름" and not (growing and compared.answer.value < 0):
-                fixed = rewrite(claim.value, quantity, compared.answer.value)
-        answer = compared.answer
-        unknown = compared.reason if compared.result == "확인 불가" else ""
-        return ClaimResult(
-            quote=claim.quote,
-            verdict=decide(Findings(unknown_reason=unknown, number=compared.result)),
-            found=answer.display if answer else "",
-            formula=answer.formula if answer else "",
-            evidence=tuple(f.span_id for f in answer.facts if f.span_id) if answer else (),
-            cause=compared.cause,
-            reason=compared.reason,
-            notes=(*notes, *(answer.notes if answer else ())),
-            value=claim.value,
-            fixed=fixed,
-            answer=answer,
-        )
+        return _number_result(claim, claim.value, quantity, compared, notes)
 
     def _fact(self, claim: Claim, text: str) -> ClaimResult:
         # quote에는 "어느 토지의" 같은 말이 빠져 있을 수 있어 문장 전체로 찾는다.
-        chunks = self.searcher.search(text, TOP)
+        names = self._names(text)
+        chunks = self.searcher.search(text, TOP, names)
+        if self._too_old(claim.quote, chunks):
+            return _unknown(claim, f"받아 둔 {KEPT_YEARS}년치 공시보다 오래된 때를 말합니다")
         judgement = self._judge(claim, chunks, text)
         if judgement.label == "불충분":
             # 주장만으로, 부르는 말을 바꿔 한 번 더 찾는다. 새로 나온 근거가 있을 때만 다시 묻는다.
             seen = {(c.span_id, c.text) for c in chunks}
-            more = self.searcher.search(expand_query(claim.quote), TOP * 2)
+            more = self.searcher.search(expand_query(claim.quote), TOP * 2, names)
             fresh = [c for c in more if (c.span_id, c.text) not in seen][:TOP]
             if fresh:
                 chunks = fresh
                 judgement = self._judge(claim, chunks, text)
+        if judgement.label == "불충분" and (years := _YEAR.findall(claim.quote)):
+            if max(map(int, years)) < int(self.calc.as_of[:4]) - KEPT_YEARS:
+                return _unknown(claim, f"받아 둔 {KEPT_YEARS}년치 공시보다 오래된 때를 말합니다")
         used = [chunks[int(name[1:]) - 1] for name in judgement.evidence]
         return ClaimResult(
             quote=claim.quote,
@@ -178,19 +314,33 @@ class Verifier:
             reason=judgement.reason,
         )
 
+    def _too_old(self, quote: str, chunks: list[Chunk]) -> bool:
+        """받아 둔 공시보다 오래된 해만 말하고, 찾은 근거에도 그 해가 나오지 않는다."""
+        years = _YEAR.findall(quote)
+        oldest = int(self.calc.as_of[:4]) - KEPT_YEARS
+        if not years or max(map(int, years)) >= oldest:
+            return False
+        return not any(year in c.text for year in years for c in chunks)
+
     def _judge(self, claim: Claim, chunks: list[Chunk], text: str) -> Judgement:
         if not chunks:
             return Judgement(label="불충분", evidence=[], reason="관련된 공시 구간이 없습니다")
         names = {f"E{i}" for i in range(1, len(chunks) + 1)}
-        evidence = "\n\n".join(
-            f"[E{i}] {c.report_name}, 접수일 {c.rcept_date}, {c.toc.split(' > ')[-1]}"
-            f"{f', 단위 {c.unit}' if c.unit else ''}\n{c.text}"
-            for i, c in enumerate(chunks, 1)
-        )
+        quote = claim.quote
+        if self.llm.backend.local:
+            text, quote = in_digits(text), in_digits(quote)
+        evidence = "\n\n".join(f"[E{i}] {_show(c, text)}" for i, c in enumerate(chunks, 1))
+        if self.llm.backend.local:
+            evidence = written_as(text, evidence)
         user = (
-            f"<문장>\n{text}\n</문장>\n<주장>\n{claim.quote}\n</주장>\n"
+            f"<문장>\n{text}\n</문장>\n<주장>\n{quote}\n</주장>\n"
             f"<근거>\n{evidence}\n</근거>"
         )
+
+        if self.llm.backend.local:
+            return LocalJudge(
+                self.llm, quote, user, evidence, chunks, self._names(text), self.sample
+            ).run()
 
         def check(answer: Judgement) -> str:
             if not set(answer.evidence) <= names:
@@ -200,6 +350,133 @@ class Verifier:
             return ""
 
         return self.llm.ask(JUDGE_PROMPT, user, Judgement, check)
+
+
+def _whole(text: str) -> Claim:
+    return Claim(
+        quote=text.strip(), kind="사실", item=None, metric=None, value=None, compared_with=None,
+        period=None, basis=None,
+    )
+
+
+_PRICES = re.compile(r"가격\s*(?:변동|추이|현황)|판매\s*(?:가격|단가)")
+_PRICE = re.compile(r"가격|단가|값|비싸|싸[다진졌]|평균|[당]\s*\d")
+_SALES = re.compile(r"매출|팔[았린렸아]|판매")
+
+
+def _show(chunk: Chunk, sentence: str) -> str:
+    """모델에 줄 근거 하나."""
+    head = f"{chunk.report_name}, 접수일 {chunk.rcept_date}, {chunk.toc.split(' > ')[-1]}"
+    if chunk.unit:
+        head += f", 단위 {chunk.unit}"
+    if chunk.basis:
+        head += f", {chunk.basis} 기준"
+    if chunk.lead:
+        head += f"\n소제목: {chunk.lead}"
+    if chunk.table and _PRICES.search(chunk.lead[-60:]) and _SALES.search(sentence) and not _PRICE.search(sentence):
+        head += "\n(이 표의 숫자는 가격이다. 매출액이 아니다.)"
+    body = describe(chunk.table, chunk.rows, sentence, chunk.unit or "") if chunk.table else ""
+    return f"{head}\n{body or in_eok(chunk.text, sentence)}"
+
+
+def _number_result(
+    claim: Claim | NumberClaim, value: str, quantity: Quantity | None, compared: Comparison,
+    notes: list[str],
+) -> ClaimResult:
+    answer = compared.answer
+    fixed = ""
+    kind = claim.metric if isinstance(claim, Claim) else claim.kind
+    if compared.result == "다름" and quantity and kind in ("금액", "비율", "증가율"):
+        actual = answer.value
+        # "8% 늘었다"인데 실제로는 줄었으면 숫자만 바꿔서는 안 된다.
+        turned = kind == "증가율" and quantity.value > 0 and (actual is None or actual < 0)
+        if actual is not None and not turned:
+            fixed = rewrite(value, quantity, actual)
+    unknown = compared.reason if compared.result == "확인 불가" else ""
+    return ClaimResult(
+        quote=claim.quote,
+        verdict=decide(Findings(unknown_reason=unknown, number=compared.result)),
+        found=answer.display if answer else "",
+        formula=answer.formula if answer else "",
+        evidence=tuple(f.span_id for f in answer.facts if f.span_id) if answer else (),
+        cause=compared.cause,
+        reason=compared.reason,
+        notes=(*notes, *(answer.notes if answer else ())),
+        value=value,
+        fixed=fixed,
+        answer=answer,
+    )
+
+
+_MOVED = re.compile(r"(?P<up>늘었|늘어|증가|올랐|커졌|높아)|(?P<down>줄었|줄어|감소|내렸|작아|낮아|떨어)")
+# 회사 전체가 아니라 일부의 매출을 말할 때 붙는 말
+_PART_OF = re.compile(
+    r"비중|차지|(?:부문|사업부?|제품|상품|품목군?|해외|국내|수출|내수|법인|지역|고객사?)(?:별|의)?\s*매출"
+)
+
+
+_DONE = re.compile(r"20\d{2}\s*년.*[았었했됐렸졌났갔왔]다\s*\.?\s*$")
+_GUESS = re.compile(r"것(?:으로|이다|이었다)|보인다|전망|예상|기대|추정|듯")
+# "비중을 30%로 본다"는 공시에 적힌 말을 옮긴 것이다
+_SAID = re.compile(r"\d.*(?:본다|보고 있다|밝혔다|설명한다|설명했다|적었다|추산한다|꼽는다|꼽았다)\s*\.?\s*$")
+# "건자재사업부문은 93억 원 순손실을 냈다"처럼 회사의 한 부분이 임자인 말
+_PART_SUBJECT = re.compile(r"(?:부문|사업부|사업|법인|지점|공장|브랜드|점포)(?:은|는|이|가|의|에서)\s")
+# 다른 회사의 숫자를 말할 때 붙는 말
+_OTHER_FIRM = re.compile(r"(?:종속|관계|계열|자)\s?(?:회사|기업)|투자한|출자한|인수한|법인[은이의]")
+
+
+def tidy(answer: ClaimList, text: str) -> ClaimList:
+    """모델이 옮겨 적으며 바꾼 띄어쓰기와 조사를 문장에 맞춘다. 다시 불러도 결과가 같다."""
+    claims = []
+    for claim in answer.claims:
+        quote = _original(claim.quote, text)
+        value = claim.value
+        if value and (number := re.search(r"[△▲\-−]?\s*\d[\d,.\s조억천백만원%]*", value)):
+            if _squeeze(number.group()) in _squeeze(text):
+                value = number.group().strip()
+        kind = claim.kind
+        if claim.metric == "손익 전환" and claim.item in RATIOS:
+            claim = claim.model_copy(update={"item": claim.item.removesuffix("률")})
+        if kind == "의견" and _DONE.search(text) and not _GUESS.search(text):
+            kind = "사실"  # "2022년부터 2024년까지 줄었다"는 지나간 일이라 공시로 볼 수 있다
+        if kind == "의견" and _SAID.search(text) and not _GUESS.search(text):
+            kind = "사실"
+        if kind == "재무수치" and not _is_company_number(claim, text):
+            kind = "사실"
+        claims.append(claim.model_copy(update={"quote": quote, "value": value, "kind": kind}))
+    return ClaimList(claims=claims)
+
+
+def _original(quote: str, text: str) -> str:
+    """문장에서 그 말이 적힌 부분. 낱말 몇 개만 다르면 문장 전체를 준다."""
+    places = [i for i, char in enumerate(text) if not char.isspace()]
+    wanted, squeezed = _squeeze(quote), _squeeze(text)
+    at = squeezed.find(wanted)
+    if wanted and at >= 0:
+        return text[places[at] : places[at + len(wanted) - 1] + 1]
+    numbers = set(_NUMBER.findall(quote))
+    close = SequenceMatcher(None, wanted, squeezed, autojunk=False).ratio() > 0.8
+    return text.strip() if close and numbers <= set(_NUMBER.findall(text)) else quote
+
+
+def _is_company_number(claim: Claim, text: str) -> bool:
+    """9개 계정과 그 비율을 회사 전체로 말한 것인지."""
+    if not claim.item or _PART_OF.search(claim.quote):
+        return False
+    if _PART_SUBJECT.search(text) or "주당" in text:
+        return False
+    if claim.metric == "비율" and claim.item not in RATIOS:
+        return False
+    account = find_account(claim.item)
+    if _OTHER_FIRM.search(text) or not account and claim.item not in RATIOS:
+        return False
+    labels = account.labels if account else (claim.item, claim.item.removesuffix("률"))
+    return any(_squeeze(label) in _squeeze(text) for label in labels)
+
+
+def _same_part(a: str, b: str) -> bool:
+    a, b = _squeeze(a).rstrip(",."), _squeeze(b).rstrip(",.")
+    return a in b or b in a
 
 
 def check_claims(answer: ClaimList, text: str, context: list[str]) -> str:
@@ -243,5 +520,5 @@ def _first_period(sentences: list[Sentence]) -> Period | None:
     return None
 
 
-def _unknown(claim: Claim, reason: str) -> ClaimResult:
+def _unknown(claim: Claim | NumberClaim, reason: str) -> ClaimResult:
     return ClaimResult(claim.quote, UNKNOWN, reason=reason)

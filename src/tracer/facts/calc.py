@@ -204,6 +204,13 @@ class Calculator:
         printed = self._printed_before(code, now, before_period)
         return printed or self.amount(code, before_period, fs_div)
 
+    def ratio_year_before(self, name: str, period: Period, fs_div: str = "CFS") -> Answer:
+        """작년 값을 고쳐 실었으면 두 값 모두 고친 것으로 나눈다."""
+        top_code, bottom_code = RATIOS[name]
+        return divide(
+            name, self.year_before(top_code, period, fs_div), self.year_before(bottom_code, period, fs_div)
+        )
+
     def _printed_before(self, code: str, now: Answer, before_period: Period) -> Answer | None:
         if len(now.facts) != 1:
             return None

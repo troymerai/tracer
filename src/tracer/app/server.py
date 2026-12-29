@@ -28,6 +28,7 @@ from tracer.llm.client import LLMClient, LLMError, LLMUnavailable
 from tracer.llm.models import CHOICES, choose, connect
 from tracer.pipeline.fetch import explain
 from tracer.pipeline.verify import SentenceResult, Verifier
+from tracer.retrieval.rerank import OFF, connect_reranker
 from tracer.retrieval.search import Searcher, load_chunks
 from tracer.store.repo import Repo
 
@@ -35,6 +36,7 @@ STATIC = Path(__file__).with_name("static")
 LOCAL_HOSTS = {"localhost", "127.0.0.1"}
 MAX_SENTENCES = 100
 CALLS_PER_SENTENCE = 3
+LOCAL_CALLS_PER_SENTENCE = 30  # 로컬 모델은 여러 번 묻고, 돈이 들지 않는다
 KEPT_JOBS = 5
 
 
@@ -226,7 +228,8 @@ def create_app(
             repo.close()
         # 여기서 연결되지 않으면 초안은 아무 데도 보내지 않은 채 끝난다.
         backend = connect_model(choose(wanted.model))
-        llm = LLMClient(backend, max_calls=sentences * CALLS_PER_SENTENCE)
+        each = LOCAL_CALLS_PER_SENTENCE if backend.local else CALLS_PER_SENTENCE
+        llm = LLMClient(backend, max_calls=sentences * each)
         job_id, job = uuid.uuid4().hex, Job(total=sentences)
         jobs[job_id] = job
         while len(jobs) > KEPT_JOBS:
@@ -325,6 +328,7 @@ def run_job(library: Library, job: Job, wanted: Verification, text: str, llm: LL
         as_of = f"{wanted.as_of:%Y%m%d}"
         calc = Calculator(repo, repo.corp_code(wanted.company), as_of)
         searcher = library.searcher(repo, wanted.company, as_of)
+        searcher.rerank = connect_reranker()
         if job.stop.is_set():
             return
         job.step = "문장을 공시와 비교하는 중입니다"
@@ -338,6 +342,7 @@ def run_job(library: Library, job: Job, wanted: Verification, text: str, llm: LL
             "model": llm.backend.model,
             "calls": llm.usage.calls,
             "cost": f"{cost:.4f}" if cost is not None else "",
+            "notice": "" if searcher.rerank else OFF,
         }
     except Stopped:
         pass
