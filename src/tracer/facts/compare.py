@@ -327,3 +327,17 @@ def _is_last_year(calc: Calculator, target: Target, quantity: Quantity) -> bool:
     except NotFound:
         return False
     return answer.value is not None and matches(quantity, answer.value)
+
+
+def won(value: int) -> str:
+    """읽기 쉬운 금액. 정확한 값은 계산식에 원 단위로 나온다."""
+    sign, size = "-" if value < 0 else "", abs(value)
+    if size < 10**8:
+        return f"{sign}{size:,}원"
+    if size < 10**10:
+        return f"{sign}{size / 10**8:,.1f}억 원"
+    eok = (size + 5 * 10**7) // 10**8
+    jo, rest = divmod(eok, 10**4)
+    if not jo:
+        return f"{sign}{eok:,}억 원"
+    return f"{sign}{jo:,}조{f' {rest:,}억' if rest else ''} 원"

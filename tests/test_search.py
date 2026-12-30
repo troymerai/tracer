@@ -130,3 +130,12 @@ def test_the_subsidiary_a_section_is_about():
 def test_overseas_subsidiaries_are_also_looked_up_in_english():
     assert "USA" in widen("미국 법인은 순손실을 냈다", [])
     assert "USA" not in widen("미국 달러가 올랐다", [])
+
+
+def test_the_same_table_is_taken_from_the_newest_report_even_if_the_section_was_renamed():
+    old = table("march", "03", "20260515000001", 11)
+    new = replace(table("newest", "09", "20261116000001", 35), toc=f"{TOC} > 29. 영업부문 정보")
+    other = replace(chunk("other", "구분 | 임차 | 보증\n본사 | 3 | 4", "20261116000001", TOC), report_name=new.report_name, table=new.table)
+    words = chunk("words", "유럽에 공장이 있다", "20260515000001", TOC)
+    found = Searcher([old, new, other, words]).newest([old, words, new])
+    assert [c.span_id for c in found] == ["newest", "words"]

@@ -67,6 +67,15 @@ class Opinion(Strict):
     kind: Literal["자료로 가림", "의견"]
 
 
+class Written(Strict):
+    """채팅의 답. 근거의 줄을 먼저 옮기고 쓰게 한다."""
+
+    lines: list[str] = Field(max_length=6)
+    evidence: list[str]
+    found: Literal["있음", "없음"]
+    answer: str
+
+
 class Question(Strict):
     kind: Literal["수치", "서술", "투자 의견", "다른 회사", "불분명"]
     item: Item | None

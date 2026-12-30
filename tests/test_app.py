@@ -9,10 +9,11 @@ from fastapi.testclient import TestClient
 
 from tracer.app import server, views
 from tracer.app.server import create_app
-from tracer.chat.answer import Company, Subject, ask, won
+from tracer.chat.answer import Company, Subject, ask
+from tracer.chat.write import made_up, mend, money_in, neat, part_year
 from tracer.drafts.extract import DraftError, extract_text
 from tracer.facts.calc import Calculator
-from tracer.facts.compare import matches, parse_quantity, rewrite, signed
+from tracer.facts.compare import matches, parse_quantity, rewrite, signed, won
 from tracer.llm.client import LLMClient, LLMUnavailable
 from tests.test_facts import MPLUS, repo  # noqa: F401
 from tests.test_verify import FakeBackend, claim, claims, searcher  # noqa: F401
@@ -25,11 +26,11 @@ def question(kind="수치", **fields):
 
 @pytest.fixture
 def talk(repo, searcher):  # noqa: F811
-    def _talk(text, answer, previous=None):
-        backend = FakeBackend(answer)
+    def _talk(text, answer, previous=None, written=()):
+        backend = FakeBackend(answer, *written)
         reply = ask(
             text, previous, Company("엠플러스", "2026.09"),
-            Calculator(repo, MPLUS, "20261225"), searcher, LLMClient(backend, 2),
+            Calculator(repo, MPLUS, "20261225"), searcher, LLMClient(backend, 4),
         )
         return reply, backend
 
@@ -71,9 +72,102 @@ def test_questions_not_answered(talk, kind):
     assert reply.evidence == () and reply.subject == before
 
 
-def test_story_question_shows_passages_only(talk):
-    reply, _ = talk("전환사채 잔액은?", question("서술", search="전환사채 잔여가액"))
+def written(answer, found="있음", evidence=("E1",)):
+    return {"lines": [], "evidence": list(evidence), "found": found, "answer": answer}
+
+
+CB = ("전환사채 잔액은?", question("서술", search="전환사채 잔여가액"))
+
+
+def test_story_question_is_answered_in_words(talk):
+    reply, backend = talk(*CB, written=[written("전환사채는 66.4억 원 남았습니다.")])
+    assert (reply.text, reply.evidence) == ("전환사채는 66.4억 원 남았습니다.", ("a#p-2",))
+    assert not reply.passages
+    assert "6,644,735,424원" in backend.asked[1]
+
+
+def test_made_up_number_is_asked_again_then_dropped(talk):
+    wrong = written("전환사채는 70억 원 남았습니다.")
+    reply, backend = talk(*CB, written=[wrong, wrong])
+    assert "70억" in backend.asked[2].split("문제로")[1]
     assert reply.passages and reply.evidence[0] == "a#p-2"
+
+
+def test_stray_chinese_is_not_shown():
+    assert made_up("공장은 화성而不是 천안에 있습니다.", "천안 공장", set()) == ["而不是"]
+    assert made_up("持分率은 높습니다.", "持分率", set()) == []
+
+
+def test_only_the_wrong_sentence_is_dropped(talk):
+    said = "전환사채는 66.4억 원 남았습니다. 처음에는 70억 원이었습니다."
+    reply, backend = talk(*CB, written=[written(said)])
+    assert reply.text == "전환사채는 66.4억 원 남았습니다."
+    assert len(backend.asked) == 2
+
+
+def test_no_answer_in_the_filings_shows_passages(talk):
+    reply, _ = talk(*CB, written=[written("", "없음", ())])
+    assert reply.text == "공시에서 답을 찾지 못했습니다."
+    assert reply.passages and reply.evidence[0] == "a#p-2"
+
+
+@pytest.mark.parametrize(
+    ("answer", "evidence", "unit", "made"),
+    [
+        ("수주잔고는 12조 1,676억 원입니다.", "수주잔고 = 12,167,554", "백만원", []),
+        ("328억 원을 발행합니다.", "권면총액 32,800,000,000", "원", []),
+        ("매입액은 521억 원입니다.", "매입액 = 52,141(521.41억 원)", "백만원", []),
+        ("매입액은 52,141억 원입니다.", "매입액 = 52,141(521.41억 원)", "백만원", ["52,141억 원"]),
+        ("매입액은 52,141백만원입니다.", "매입액 = 52,141(521.41억 원)", "백만원", []),
+        ("배당금은 1,532억 원입니다.", "현금배당금총액(백만원) = 1,532(15.32억 원)", "원, %", ["1,532억 원"]),
+        ("한 주에 80원입니다.", "주당 현금배당금(원) = 80", "원, %", []),
+        ("과징금은 4억 6천 2만 3만 4천 원입니다.", "과징금 460,234,000원", None, ["4억 6천 2만 3만 4천 원"]),
+        ("직원은 24명이고 비중은 5.40%입니다.", "박사 24, 비중 5.4", None, []),
+        ("가입자는 330만 명입니다.", "가입자 3,302,114명", None, []),
+        ("지분은 31%입니다.", "지분율 30.70", None, ["31"]),
+        ("2026년 1~9월 가동률은 87.1%입니다.", "가동률(2026년 1~9월) = 87.1%", None, []),
+    ],
+)
+def test_numbers_must_come_from_the_filings(answer, evidence, unit, made):
+    assert made_up(answer, evidence, money_in(evidence, unit)) == made
+
+
+@pytest.mark.parametrize(
+    ("answer", "text", "unit", "mended"),
+    [
+        ("매출은 780,171억 원입니다.", "매출액(비율) = 780,171(64.44%)", "백만원, %", "매출은 7,802억 원입니다."),
+        ("배당은 1,532억 원입니다.", "총액(백만원) = 1,532(15.32억 원)", "원, %", "배당은 15.3억 원입니다."),
+        ("매출은 780,171억 원입니다.", "매출액 = 780,171", None, "매출은 780,171억 원입니다."),
+        ("매출은 7,801억 원입니다.", "매출액 = 780,171", "백만원", "매출은 7,801억 원입니다."),
+    ],
+)
+def test_only_the_unit_is_wrong(answer, text, unit, mended):
+    assert mend(answer, [(text, unit)], money_in(text, unit)) == mended
+
+
+def test_right_amount_is_not_mended():
+    """맞는 "3,500만 원"을 다른 줄의 3,500(백만원)으로 고치면 안 된다."""
+    shown = [("평균 급여 = 35(3,500만 원); 비용 = 3,500(35억 원)", "백만원")]
+    assert mend("급여는 3,500만 원입니다.", shown, money_in(*shown[0])) == "급여는 3,500만 원입니다."
+
+
+@pytest.mark.parametrize(
+    ("report", "month", "span"),
+    [("분기보고서 (2026.09)", 12, "2026년 1~9월"), ("반기보고서 (2025.09)", 3, "2025년 4~9월"),
+     ("분기보고서 (2026.02)", 5, "2025년 6월~2026년 2월")],
+)
+def test_reports_add_up_from_the_first_month(report, month, span):
+    assert part_year(report, month) == span
+    assert part_year("사업보고서 (2025.12)", 12) == ""
+
+
+def test_neat():
+    assert neat("2026 년 3 월 동국씨엠 ( 주) 로 바뀌었습니다.") == "2026년 3월 동국씨엠 (주)로 바뀌었습니다."
+    assert neat("35,474,748 천원입니다.") == "355억 원입니다."
+    assert neat("수주잔고는 121,675.99억 원입니다.") == "수주잔고는 12조 1,676억 원입니다."
+    assert neat("비중은 84% 를, 회사는 덕원산업 (주) 입니다. 3S 의 1,245억 원") == (
+        "비중은 84%를, 회사는 덕원산업 (주)입니다. 3S의 1,245억 원"
+    )
 
 
 def test_period_without_report(talk):

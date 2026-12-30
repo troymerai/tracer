@@ -270,6 +270,20 @@ class Searcher:
         forms = [c for c in self._forms(query, scores, years) if c.span_id not in {f.span_id for f in first}]
         return [*first[: wanted_count - len(forms)], *forms] if forms else first
 
+    def unseen(self, text: str) -> list[str]:
+        """글에 나온 이름 가운데 공시 어디에도 없는 것."""
+        names = [m.form for m in shared_kiwi().tokenize(text) if m.tag in ("NNP", "SL") and len(m.form) > 1]
+        return [
+            name for name in dict.fromkeys(names)
+            if not same_sound(name.lower(), self._english)
+            and not any(self._alone(name).search(c.text) for c in self.chunks)
+        ]
+
+    @staticmethod
+    def _alone(name: str) -> re.Pattern:
+        """"애플리케이션"에 든 "애플"은 다른 말이다. 뒤에 토씨 한두 글자가 붙은 것까지는 같은 말로 본다."""
+        return re.compile(rf"{re.escape(name)}(?![가-힣]{{3}})", re.I)
+
     def _joined(self, tokens: list[str]) -> list[str]:
         """형태소 분석기는 "신용등급"을 글에 따라 한 낱말로도, 두 낱말로도 나눈다. 공시에 적힌 쪽을 더한다."""
         words = [a + b for a, b in zip(tokens, tokens[1:]) if a + b in self._vocabulary]
@@ -323,6 +337,24 @@ class Searcher:
             if not self.chunks[i].table or all(self.chunks[i].span_id != self.chunks[k].span_id for k in kept):
                 kept.append(i)
         return kept
+
+    def newest(self, found: list[Chunk]) -> list[Chunk]:
+        """지난 보고서의 표를 가장 최근 보고서에 있는 같은 표로 바꾼다.
+
+        2026년부터 주석의 차례가 "29. 영업부문"처럼 나뉘어, 차례가 같은 표만 보는 _right_time은 이것을 놓친다.
+        """
+        reports = [c.rcept_no for c in self.chunks if _REPORT.search(c.report_name)]
+        latest = [i for i, c in enumerate(self.chunks) if c.table and c.rcept_no == max(reports)] if reports else []
+        place = {id(c): i for i, c in enumerate(self.chunks)}
+        kept: dict[str, Chunk] = {}
+        for c in found:
+            if c.table and latest and _REPORT.search(c.report_name) and c.rcept_no < max(reports):
+                alike, j = max(
+                    ((self._alike(place[id(c)], j), j) for j in latest if self.chunks[j].basis == c.basis), default=(0, 0)
+                )
+                c = self.chunks[j] if alike >= SAME_FORM else c
+            kept.setdefault(c.span_id, c)
+        return list(kept.values())
 
     def _alike(self, i: int, j: int) -> float:
         # "당반기"와 "당분기"는 같은 서식의 다른 때다. 표 앞의 문장은 보고서마다 바뀌어 견주지 않는다.

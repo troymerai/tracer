@@ -7,7 +7,8 @@ from pathlib import Path
 from lxml import etree
 from lxml import html as lxml_html
 
-from tracer.chat.answer import with_topic, won
+from tracer.chat.answer import with_topic
+from tracer.facts.compare import won
 from tracer.pipeline.verdict import (
     AGREES,
     DIFFERENT,
