@@ -18,7 +18,9 @@ async function api(path, options = {}) {
   const body = await response.json().catch(() => ({}));
   if (response.status >= 500 && !body.detail) throw new Error('Tracer에서 문제가 생겼습니다. 명령 창에 나온 내용을 알려 주세요.');
   if (!response.ok) {
-    throw new Error(typeof body.detail === 'string' ? body.detail : '입력한 내용을 확인해 주세요.');
+    const error = new Error(typeof body.detail === 'string' ? body.detail : '입력한 내용을 확인해 주세요.');
+    error.status = response.status;
+    throw error;
   }
   return body;
 }
@@ -127,6 +129,8 @@ function fail(message) {
 async function takeFile(file) {
   if (!file) return;
   fail('');
+  queued = false;
+  drawCompany();
   if (!/\.(docx|hwpx?|pdf|txt)$/i.test(file.name)) {
     return fail(`${file.name}: 읽을 수 없는 형식입니다. docx, hwp, hwpx, pdf, txt 파일을 골라 주세요.`);
   }
@@ -142,6 +146,8 @@ async function takeFile(file) {
     $('txt').value = text;
     parts = rest;
     drawParts();
+    byHand = false;
+    findCompany();
     $('fn').textContent = file.name;
     $('fi').textContent = '아래에서 꺼낸 글을 확인하고, 깨진 곳이 있으면 고쳐 주세요';
     $('txt-label').textContent = '파일에서 꺼낸 글';
@@ -202,6 +208,8 @@ function photoBox(table, i) {
 }
 function resetStart() {
   $('txt').value = '';
+  byHand = false;
+  findCompany();
   parts = NOTHING;
   drawParts();
   $('fn').textContent = '파일을 여기에 끌어다 놓으세요';
@@ -209,12 +217,31 @@ function resetStart() {
   $('txt-label').textContent = '또는 초안 붙여넣기';
   $('pickf').textContent = '파일 고르기';
 }
+let starting = false;
 async function run() {
+  if (starting) return;
+  starting = true;
+  drawCompany();
+  try {
+    await start();
+  } finally {
+    starting = false;
+    drawCompany();
+  }
+}
+async function start() {
   fail('');
   if (!$('txt').value.trim()) return fail('초안을 올리거나 붙여넣어 주세요.');
   if (!$('day').value) return fail('초안 작성일을 골라 주세요.');
-  if (!usable()) return fail('회사를 먼저 골라 주세요.');
-  $('run').disabled = true;
+  if (typing) findCompany();
+  await looking;
+  if (asking()) return fail('어느 회사의 초안인지 골라 주세요.');
+  if (!company) return fail('회사를 먼저 골라 주세요.');
+  if (!usable()) {
+    if (!coming()) return fail('공시를 받지 못했습니다. 위의 내용을 확인해 주세요.');
+    queued = true; // 공시를 다 받으면 이어서 대조한다
+    return;
+  }
   try {
     job = (await post('/api/verifications', {
       company: company.code, as_of: $('day').value, model: $('model').value, text: $('txt').value,
@@ -222,8 +249,6 @@ async function run() {
     })).id;
   } catch (error) {
     return fail(error.message);
-  } finally {
-    drawCompany();
   }
   stage = 'run';
   progress({ step: '공시를 읽는 중입니다', done: 0, total: 1 });
@@ -661,11 +686,70 @@ function newChat() {
   if (tab === 'ask') show(null);
 }
 
+/* ---------- 초안의 회사 찾기 ---------- */
+let guess = null; // {found, maybe, problem} 초안에서 찾은 회사나 고를 후보
+let looking = null; // 찾는 중이면 그 약속
+let byHand = false; // 이 초안의 회사는 사람이 골랐다
+let auto = ''; // 자동으로 찾아서 고른 회사
+let queued = false; // 공시를 다 받으면 대조를 시작한다
+let typing = 0;
+// 초안의 회사가 정해지지 않았거나, 채팅에서 다른 회사로 바꾸어 두었다.
+const asking = () => Boolean(guess && (!guess.found || guess.found.code !== company?.code));
+
+function findCompany() {
+  const text = $('txt').value;
+  clearTimeout(typing);
+  typing = 0;
+  if (byHand) return;
+  if (!text.trim()) {
+    guess = looking = null;
+    return drawCompany();
+  }
+  const mine = looking = post('/api/drafts/company', { text })
+    .catch(error => ({ maybe: [], problem: error.message }))
+    .then(({ company: found, maybe, problem }) => {
+      if (looking !== mine) return; // 그사이 초안이 바뀌었거나 사람이 골랐다
+      looking = null;
+      guess = { found, maybe, problem };
+      if (found && found.code !== company?.code) {
+        choose(found);
+        auto = found.code;
+      } else {
+        drawCompany();
+      }
+    });
+}
+function pickCompany(picked) {
+  byHand = Boolean($('txt').value.trim());
+  guess = looking = null;
+  fail('');
+  choose(picked);
+}
+function guessState() {
+  if (!guess) return [];
+  if (!asking()) return [make('p', '', '초안에서 찾은 회사입니다. 다르면 위의 이름을 눌러 바꿔 주세요.')];
+  const { found, maybe, problem } = guess;
+  const choices = maybe.length ? maybe : [found, company].filter(Boolean);
+  const why = problem ? `초안의 회사를 찾지 못했습니다. ${problem}`
+    : found ? `초안에서 찾은 회사는 ${found.name}인데 채팅에서 다른 회사를 골랐습니다.`
+    : maybe.length ? '초안에서 회사를 하나로 정하지 못했습니다.' : '초안에서 상장사 이름을 찾지 못했습니다.';
+  const row = make('div', 'pickone');
+  row.append(...choices.map(c => {
+    const b = make('button', 'btn sm', `${c.name} (${c.code})`);
+    b.type = 'button';
+    b.onclick = () => pickCompany(c);
+    return b;
+  }));
+  return [make('p', '', `${why} 어느 회사의 초안인지 ${choices.length ? '골라 주세요. 없으면 위에 이름을 적어 찾으세요.' : '위에서 찾아 주세요.'}`), row];
+}
+
 /* ---------- 회사 고르기와 공시 받기 ---------- */
 let company = null; // 고른 회사 {code, name, ready, checked, problem}
 let fetching = null; // 서버가 알려 준 받기 상태
 const isMine = () => fetching && company && fetching.code === company.code;
-const usable = () => Boolean(company?.ready && !(isMine() && fetching.running));
+const usable = () => Boolean(company?.ready && !company.starting && !(isMine() && fetching.running));
+// 공시가 오는 중이다. 다 받고 회사 목록을 다시 읽는 잠깐도 여기에 든다.
+const coming = () => Boolean(company && (company.starting || company.waits || (isMine() && (fetching.running || fetching.message))));
 
 function picker(id) {
   const input = $(id), list = $(`${id}-list`);
@@ -707,7 +791,8 @@ function picker(id) {
   };
   const take = c => {
     close();
-    choose(c);
+    if (id === 'company') pickCompany(c);
+    else choose(c);
     fill();
     input.select(); // 바로 다른 이름을 치면 바뀌게 한다
   };
@@ -751,6 +836,8 @@ function picker(id) {
 function choose(picked) {
   const known = info.companies.find(c => c.code === picked.code);
   if (company?.code !== picked.code) {
+    // 자동으로 찾은 회사를 처음 받던 중에 다른 회사로 바꾸었다. 받던 것은 남아 있어 나중에 이어서 받는다.
+    if (isMine() && fetching.running && fetching.first && company.code === auto) api('/api/fetch', { method: 'DELETE' }).catch(() => {});
     company = { code: picked.code, name: picked.name, ready: Boolean(known), checked: known?.checked };
     localStorage.setItem('company', picked.code);
     newChat();
@@ -763,11 +850,21 @@ function choose(picked) {
 async function fetchCompany() {
   const wanted = company;
   delete wanted.problem;
+  wanted.waits = false;
+  wanted.starting = true;
+  drawCompany();
   try {
     fetching = await api(`/api/companies/${wanted.code}/fetch`, { method: 'POST' });
   } catch (error) {
-    wanted.problem = error.message;
+    const other = error.status === 409 && await api('/api/fetch').catch(() => null);
+    if (other) {
+      fetching = { ...other, running: true }; // 앞 회사를 다 받으면 이어서 받는다
+      wanted.waits = true;
+    } else {
+      wanted.problem = error.message;
+    }
   }
+  wanted.starting = false;
   drawCompany();
   if (fetching?.running) watchFetch();
 }
@@ -785,11 +882,13 @@ async function watchFetch() {
     drawCompany();
   }
   watching = false;
+  if (company?.waits) fetchCompany();
   if (!fetching.message) return;
   try {
     info.companies = (await api('/api/start')).companies;
-  } catch {
-    return;
+  } catch (error) {
+    if (company) company.problem = error.message;
+    return drawCompany();
   }
   const known = info.companies.find(c => c.code === company?.code);
   if (known) Object.assign(company, { ready: true, checked: known.checked });
@@ -804,6 +903,11 @@ function companyState() {
     return b;
   };
   const again = label => button(label, fetchCompany);
+  if (company.waits) {
+    box.push(make('b', '', `${fetching.name} 공시를 먼저 받고 있습니다. 끝나면 ${company.name} 공시를 이어서 받습니다.`), make('progress'));
+    if (company.ready) box.push(make('p', '', OLD_ONES));
+    return box;
+  }
   const state = isMine() ? fetching : null;
   if (state?.running) {
     const bar = make('progress');
@@ -821,7 +925,7 @@ function companyState() {
   const problem = company.problem || state?.error;
   if (problem) {
     box.push(make('p', 'bad', problem));
-    if (company.ready) box.push(make('p', '', '예전에 받아 둔 공시로는 대조하고 물어볼 수 있습니다.'));
+    if (company.ready) box.push(make('p', '', OLD_ONES));
     if (company.problem || state.can_retry) box.push(again(company.ready || company.problem ? '다시 시도' : '이어서 받기'));
     return box;
   }
@@ -832,17 +936,31 @@ function companyState() {
   box.push(again('새 공시 확인'));
   return box;
 }
-const FIRST_TIME = '처음 고른 회사라 최근 3년 공시를 모두 받습니다. Tracer를 켜 둔 명령 창만 닫지 않으면 브라우저를 닫아도 계속 받습니다.';
+const OLD_ONES = '예전에 받아 둔 공시로는 지금도 대조하고 물어볼 수 있습니다.';
+const FIRST_TIME = '처음 보는 회사라 최근 3년 공시를 모두 받습니다. Tracer를 켜 둔 명령 창만 닫지 않으면 브라우저를 닫아도 계속 받습니다.';
 function drawCompany() {
   for (const id of ['company', 'chat-company']) {
     const box = $(`${id}-state`);
-    box.replaceChildren(...(company ? companyState() : []));
+    const known = company && !(id === 'company' && asking());
+    box.replaceChildren(...(known ? companyState() : []));
     box.hidden = !box.childNodes.length;
-    if (document.activeElement !== $(id)) $(id).value = company ? `${company.name} (${company.code})` : '';
+    if (document.activeElement !== $(id)) $(id).value = known ? `${company.name} (${company.code})` : '';
   }
+  $('guess').replaceChildren(...guessState());
+  $('guess').hidden = !guess;
   const off = !usable();
   if ($('msg').disabled !== off) drawLog();
-  $('run').disabled = $('send').disabled = $('msg').disabled = off;
+  $('send').disabled = $('msg').disabled = off;
+  if (queued && (asking() || company.problem || (isMine() && !company.starting && fetching.error))) {
+    queued = false;
+    fail(company.ready ? '새 공시를 확인하지 못했습니다. 예전에 받아 둔 공시로 대조하려면 다시 눌러 주세요.' : '공시를 다 받지 못해 대조를 시작하지 않았습니다.');
+  }
+  $('run').disabled = queued || starting;
+  $('run').textContent = queued ? '공시를 다 받으면 바로 대조합니다' : '공시와 대조하기';
+  if (queued && !off && !starting) {
+    queued = false;
+    run();
+  }
 }
 function resumeCompany() {
   fetching = info.fetch;
@@ -897,6 +1015,14 @@ addEventListener('drop', event => {
   $('drop').classList.remove('over');
   if (tab === 'draft' && stage === 'start') takeFile(event.dataTransfer.files[0]);
 });
+$('txt').oninput = event => {
+  const pasted = event.inputType === 'insertFromPaste';
+  // 글을 비웠거나 새로 붙여넣었으면 다른 초안이다
+  if (pasted || !$('txt').value.trim()) byHand = queued = false;
+  fail('');
+  clearTimeout(typing);
+  typing = setTimeout(findCompany, pasted ? 0 : 700);
+};
 addEventListener('pagehide', forget);
 $('run').onclick = run;
 $('stop').onclick = stop;
@@ -935,5 +1061,6 @@ $('t-ask').onclick = () => go('ask');
   drawModel();
   for (const id of ['company', 'chat-company']) picker(id);
   resumeCompany();
+  findCompany(); // 새로 고쳐도 브라우저가 글을 남겨 둘 때가 있다
   go(location.hash === '#ask' ? 'ask' : 'draft');
 })();

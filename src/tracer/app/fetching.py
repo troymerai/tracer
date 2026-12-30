@@ -9,6 +9,7 @@ from tracer.config import load_api_key
 from tracer.dart_core.client import DartClient, DartError
 from tracer.dart_core.companies import Company, CompanyList
 from tracer.dart_core.sync import Unsupported
+from tracer.drafts.company import CompanyFinder, Found
 from tracer.pipeline.fetch import FetchResult, explain, fetch_company
 from tracer.store.repo import Repo
 
@@ -79,6 +80,7 @@ class Fetcher:
         self._connect = connect
         self._finished = finished
         self._list = CompanyList(data_dir)
+        self._finder: tuple[list[Company], CompanyFinder] | None = None
         self._lock = threading.Lock()
         self.current: Fetch | None = None
 
@@ -92,6 +94,17 @@ class Fetcher:
                 self._refresh(repo)
                 found = self._list.search(query)
         return found
+
+    def company_of(self, repo: Repo, draft: str) -> Found:
+        """초안이 어느 회사의 이야기인지. 이 PC에 받아 둔 상장사 목록만 본다."""
+        with self._lock:
+            if self._list.older_than(7):
+                self._refresh(repo)
+            companies = self._list.all()
+            if not self._finder or self._finder[0] is not companies:
+                self._finder = companies, CompanyFinder(companies)
+            finder = self._finder[1]
+        return finder.find(draft)
 
     def _refresh(self, repo: Repo) -> None:
         client = self._connect(repo)

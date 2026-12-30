@@ -23,6 +23,7 @@ from tracer.app.forms import ChartForm, TableForm, draft_form, marked_lines
 from tracer.chat.answer import Company, Subject, ask
 from tracer.config import DATA_DIR, ConfigError
 from tracer.dart_core.client import DartError
+from tracer.dart_core.companies import Company as Listed
 from tracer.dart_core.companies import listed_names
 from tracer.drafts.extract import MAX_BYTES, DraftError, read_draft
 from tracer.drafts.sentences import is_heading, split_sentences
@@ -53,6 +54,10 @@ class Verification(BaseModel):
     text: str = Field(max_length=200_000)
     tables: list[TableForm] = Field([], max_length=200)
     charts: list[ChartForm] = Field([], max_length=200)
+
+
+class DraftText(BaseModel):
+    text: str = Field(max_length=200_000)
 
 
 class ChatQuestion(BaseModel):
@@ -178,13 +183,20 @@ def create_app(
             ready = library.companies(repo)
         finally:
             repo.close()
-        return [
-            {
-                "code": c.stock_code, "name": c.name,
-                "ready": c.stock_code in ready, "old": c.is_old,
-            }
-            for c in found
-        ]
+        return [company_view(c, ready) for c in found]
+
+    @app.post("/api/drafts/company")
+    def company_of(draft: DraftText) -> dict:
+        repo = library.repo()
+        try:
+            found = fetcher.company_of(repo, draft.text)
+            ready = library.companies(repo)
+        finally:
+            repo.close()
+        return {
+            "company": company_view(found.company, ready) if found.company else None,
+            "maybe": [company_view(c, ready) for c in found.maybe],
+        }
 
     @app.post("/api/companies/{code}/fetch")
     def fetch(code: str) -> dict:
@@ -330,6 +342,13 @@ def create_app(
 
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
     return app
+
+
+def company_view(company: Listed, ready: dict[str, str]) -> dict:
+    return {
+        "code": company.stock_code, "name": company.name,
+        "ready": company.stock_code in ready, "old": company.is_old,
+    }
 
 
 def run_job(

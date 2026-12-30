@@ -22,15 +22,6 @@
       <div class="scr" id="s-start"><div class="paper" id="start">
         <h1>초안에서 공시와 다른 문장을 찾습니다</h1>
         <div id="setup">
-          <div class="f">
-            <div class="combo">
-              <label for="company">회사</label>
-              <input id="company" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="company-list" placeholder="회사명이나 종목코드" autocomplete="off" spellcheck="false">
-              <div class="found" id="company-list" role="listbox" aria-label="회사" hidden></div>
-            </div>
-            <label>초안 작성일<input type="date" id="day"></label>
-          </div>
-          <div class="got" id="company-state" role="status" hidden></div>
           <label for="pickf">초안 파일</label>
           <div id="drop">
             <p><b id="fn">파일을 여기에 끌어다 놓으세요</b><span id="fi">PDF, Word(docx), 한글(hwp, hwpx), 텍스트(txt). 표와 그래프가 있으면 PDF로 저장해서 올려 주세요</span></p>
@@ -40,6 +31,16 @@
           <label for="txt" id="txt-label">또는 초안 붙여넣기</label>
           <textarea id="txt"></textarea>
           <div id="parts" hidden></div>
+          <div class="f">
+            <div class="combo">
+              <label for="company">회사</label>
+              <input id="company" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="company-list" placeholder="초안을 넣으면 자동으로 찾습니다" autocomplete="off" spellcheck="false">
+              <div class="found" id="company-list" role="listbox" aria-label="회사" hidden></div>
+            </div>
+            <label>초안 작성일<input type="date" id="day"></label>
+          </div>
+          <div class="got" id="guess" role="status" hidden></div>
+          <div class="got" id="company-state" role="status" hidden></div>
           <p id="err" role="alert" hidden></p>
           <button class="go" id="run">공시와 대조하기</button>
           <small id="hint"></small>
