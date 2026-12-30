@@ -1,0 +1,125 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 640" width="1000" height="640" role="img" aria-labelledby="t d" font-family="Pretendard, 'Malgun Gothic', 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif">
+<title id="t">Tracer의 지금 구조</title>
+<desc id="d">초안을 넣으면 회사를 찾아 DART 공시를 받고, 근거를 찾아 숫자를 견준 뒤 문장마다 판정과 공시 원문을 보여 준다. 저장소와 AI 모델은 모두 PC 한 대에서 돌아간다.</desc>
+<defs>
+<marker id="navy" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#27378c"/></marker>
+<marker id="green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#3b7f5e"/></marker>
+<marker id="gray" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#77776f"/></marker>
+</defs>
+<rect width="1000" height="640" rx="12" fill="#fff"/>
+<rect x="126" y="14" width="157" height="34" rx="17" fill="#27378c" stroke="none" stroke-width="1.3"/>
+<text x="204.5" y="36" font-size="14" fill="#fff" text-anchor="middle" font-weight="700">1. 초안 넣기</text>
+<rect x="298" y="14" width="157" height="34" rx="17" fill="#27378c" stroke="none" stroke-width="1.3"/>
+<text x="376.5" y="36" font-size="14" fill="#fff" text-anchor="middle" font-weight="700">2. 공시 받기</text>
+<rect x="470" y="14" width="157" height="34" rx="17" fill="#27378c" stroke="none" stroke-width="1.3"/>
+<text x="548.5" y="36" font-size="14" fill="#fff" text-anchor="middle" font-weight="700">3. 근거 찾기</text>
+<rect x="642" y="14" width="157" height="34" rx="17" fill="#27378c" stroke="none" stroke-width="1.3"/>
+<text x="720.5" y="36" font-size="14" fill="#fff" text-anchor="middle" font-weight="700">4. 판정하기</text>
+<rect x="814" y="14" width="157" height="34" rx="17" fill="#27378c" stroke="none" stroke-width="1.3"/>
+<text x="892.5" y="36" font-size="14" fill="#fff" text-anchor="middle" font-weight="700">5. 결과 보기</text>
+<rect x="10" y="60" width="980" height="434" rx="12" fill="none" stroke="#27378c" stroke-width="1.6" stroke-dasharray="6 5"/>
+<rect x="18" y="72" width="92" height="112" rx="10" fill="#dfe4f6" stroke="none" stroke-width="1.3"/>
+<rect x="116" y="72" width="866" height="112" rx="10" fill="#f1f4fc" stroke="none" stroke-width="1.3"/>
+<text x="64" y="116.0" font-size="14" fill="#16181d" text-anchor="middle" font-weight="700">사용자</text>
+<text x="64" y="135.0" font-size="11.5" fill="#565b66" text-anchor="middle">이 PC에서만</text>
+<text x="64" y="151.0" font-size="11.5" fill="#565b66" text-anchor="middle">접속</text>
+<rect x="18" y="194" width="92" height="130" rx="10" fill="#dfe4f6" stroke="none" stroke-width="1.3"/>
+<rect x="116" y="194" width="866" height="130" rx="10" fill="#f1f4fc" stroke="none" stroke-width="1.3"/>
+<text x="64" y="247.0" font-size="14" fill="#16181d" text-anchor="middle" font-weight="700">Tracer</text>
+<text x="64" y="266.0" font-size="11.5" fill="#565b66" text-anchor="middle">순서는 코드가</text>
+<text x="64" y="282.0" font-size="11.5" fill="#565b66" text-anchor="middle">정함</text>
+<rect x="18" y="350" width="92" height="132" rx="10" fill="#dfe4f6" stroke="none" stroke-width="1.3"/>
+<rect x="116" y="350" width="866" height="132" rx="10" fill="#f1f4fc" stroke="none" stroke-width="1.3"/>
+<text x="64" y="395.0" font-size="14" fill="#16181d" text-anchor="middle" font-weight="700">저장소와</text>
+<text x="64" y="413.0" font-size="14" fill="#16181d" text-anchor="middle" font-weight="700">AI 모델</text>
+<text x="64" y="432.0" font-size="11.5" fill="#565b66" text-anchor="middle">인터넷으로</text>
+<text x="64" y="448.0" font-size="11.5" fill="#565b66" text-anchor="middle">나가지 않음</text>
+<rect x="18" y="506" width="92" height="96" rx="10" fill="#e6e6e0" stroke="none" stroke-width="1.3"/>
+<rect x="116" y="506" width="866" height="96" rx="10" fill="#f5f5f3" stroke="none" stroke-width="1.3"/>
+<text x="64" y="550.0" font-size="14" fill="#16181d" text-anchor="middle" font-weight="700">외부 서비스</text>
+<text x="64" y="569.0" font-size="11.5" fill="#565b66" text-anchor="middle">인터넷</text>
+<rect x="126" y="80" width="157" height="96" rx="10" fill="#fff" stroke="#b4bde4" stroke-width="1.3"/>
+<path transform="translate(193.5 98.0) scale(.92)" d="M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6" fill="none" stroke="#27378c" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="204.5" y="138.0" font-size="14.5" fill="#16181d" text-anchor="middle" font-weight="700">초안 올리기</text>
+<text x="204.5" y="156.0" font-size="12" fill="#565b66" text-anchor="middle">글, PDF, Word, 한글</text>
+<rect x="814" y="80" width="157" height="96" rx="10" fill="#fff" stroke="#b4bde4" stroke-width="1.3"/>
+<path transform="translate(881.5 90.0) scale(.92)" d="M3 4h18v12H3zM8 20h8M12 16v4" fill="none" stroke="#27378c" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="892.5" y="130.0" font-size="14.5" fill="#16181d" text-anchor="middle" font-weight="700">결과 확인</text>
+<text x="892.5" y="148.0" font-size="12" fill="#565b66" text-anchor="middle">문장마다 판정과</text>
+<text x="892.5" y="164.0" font-size="12" fill="#565b66" text-anchor="middle">공시 원문</text>
+<rect x="126" y="204" width="157" height="110" rx="10" fill="#fff" stroke="#b4bde4" stroke-width="1.3"/>
+<path transform="translate(193.5 221.0) scale(.92)" d="M4 6h16M4 12h10M4 18h7M17 13v7M14 17l3 3 3-3" fill="none" stroke="#27378c" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="204.5" y="261.0" font-size="14.5" fill="#16181d" text-anchor="middle" font-weight="700">초안 읽기</text>
+<text x="204.5" y="279.0" font-size="12" fill="#565b66" text-anchor="middle">문장, 표, 그래프로</text>
+<text x="204.5" y="295.0" font-size="12" fill="#565b66" text-anchor="middle">나누기</text>
+<rect x="298" y="204" width="157" height="110" rx="10" fill="#fff" stroke="#b4bde4" stroke-width="1.3"/>
+<path transform="translate(365.5 221.0) scale(.92)" d="M12 3v11M7 10l5 5 5-5M4 20h16" fill="none" stroke="#27378c" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="376.5" y="261.0" font-size="14.5" fill="#16181d" text-anchor="middle" font-weight="700">회사 찾고 공시 받기</text>
+<text x="376.5" y="279.0" font-size="12" fill="#565b66" text-anchor="middle">처음엔 3년 치,</text>
+<text x="376.5" y="295.0" font-size="12" fill="#565b66" text-anchor="middle">다음엔 새 공시만</text>
+<rect x="470" y="204" width="157" height="110" rx="10" fill="#fff" stroke="#b4bde4" stroke-width="1.3"/>
+<path transform="translate(537.5 221.0) scale(.92)" d="M10.5 4a6.5 6.5 0 1 0 0 13a6.5 6.5 0 1 0 0-13M15.5 15.5L21 21" fill="none" stroke="#27378c" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="548.5" y="261.0" font-size="14.5" fill="#16181d" text-anchor="middle" font-weight="700">근거 찾기</text>
+<text x="548.5" y="279.0" font-size="12" fill="#565b66" text-anchor="middle">관련 있는 표와</text>
+<text x="548.5" y="295.0" font-size="12" fill="#565b66" text-anchor="middle">문단</text>
+<rect x="642" y="204" width="157" height="110" rx="10" fill="#fff" stroke="#b4bde4" stroke-width="1.3"/>
+<path transform="translate(709.5 221.0) scale(.92)" d="M5 3h14v18H5zM8 7h8M8 12h.01M12 12h.01M16 12h.01M8 16h.01M12 16h.01M16 16h.01" fill="none" stroke="#27378c" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="720.5" y="261.0" font-size="14.5" fill="#16181d" text-anchor="middle" font-weight="700">숫자 견주기</text>
+<text x="720.5" y="279.0" font-size="12" fill="#565b66" text-anchor="middle">계산은 AI가 아니라</text>
+<text x="720.5" y="295.0" font-size="12" fill="#565b66" text-anchor="middle">코드가 함</text>
+<rect x="814" y="204" width="157" height="110" rx="10" fill="#fff" stroke="#b4bde4" stroke-width="1.3"/>
+<path transform="translate(881.5 221.0) scale(.92)" d="M4 5h16v14H4zM8 12l3 3 5-6" fill="none" stroke="#27378c" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="892.5" y="261.0" font-size="14.5" fill="#16181d" text-anchor="middle" font-weight="700">다시 확인하기</text>
+<text x="892.5" y="279.0" font-size="12" fill="#565b66" text-anchor="middle">옮긴 숫자와 단위를</text>
+<text x="892.5" y="295.0" font-size="12" fill="#565b66" text-anchor="middle">코드가 확인</text>
+<rect x="298" y="362" width="157" height="108" rx="10" fill="#fff" stroke="#9cc7b1" stroke-width="1.3"/>
+<path transform="translate(365.5 378.0) scale(.92)" d="M5 6c0-4 14-4 14 0v12c0 4-14 4-14 0zM5 6c0 4 14 4 14 0M5 12c0 4 14 4 14 0" fill="none" stroke="#3b7f5e" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="376.5" y="418.0" font-size="14.5" fill="#16181d" text-anchor="middle" font-weight="700">공시 저장소</text>
+<text x="376.5" y="436.0" font-size="12" fill="#565b66" text-anchor="middle">원문의 칸과 수치,</text>
+<text x="376.5" y="452.0" font-size="12" fill="#565b66" text-anchor="middle">SQLite</text>
+<rect x="470" y="362" width="157" height="108" rx="10" fill="#fff" stroke="#b4bde4" stroke-width="1.3"/>
+<path transform="translate(537.5 378.0) scale(.92)" d="M4 6h12M4 12h9M4 18h6M19 6v12M16 15l3 3 3-3" fill="none" stroke="#27378c" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="548.5" y="418.0" font-size="14.5" fill="#16181d" text-anchor="middle" font-weight="700">순위 모델</text>
+<text x="548.5" y="436.0" font-size="12" fill="#565b66" text-anchor="middle">찾은 근거를</text>
+<text x="548.5" y="452.0" font-size="12" fill="#565b66" text-anchor="middle">다시 줄 세움</text>
+<rect x="642" y="362" width="157" height="108" rx="10" fill="#fff" stroke="#b4bde4" stroke-width="1.3"/>
+<path transform="translate(709.5 378.0) scale(.92)" d="M7 7h10v10H7zM10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4" fill="none" stroke="#27378c" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="720.5" y="418.0" font-size="14.5" fill="#16181d" text-anchor="middle" font-weight="700">Qwen3.5-9B</text>
+<text x="720.5" y="436.0" font-size="12" fill="#565b66" text-anchor="middle">문장이 공시와</text>
+<text x="720.5" y="452.0" font-size="12" fill="#565b66" text-anchor="middle">맞는지 읽음</text>
+<rect x="814" y="362" width="157" height="108" rx="10" fill="#fff" stroke="#9cc7b1" stroke-width="1.3"/>
+<path transform="translate(881.5 378.0) scale(.92)" d="M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M12 7v5l3 3" fill="none" stroke="#3b7f5e" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="892.5" y="418.0" font-size="14.5" fill="#16181d" text-anchor="middle" font-weight="700">잠깐 기억</text>
+<text x="892.5" y="436.0" font-size="12" fill="#565b66" text-anchor="middle">초안과 결과를</text>
+<text x="892.5" y="452.0" font-size="12" fill="#565b66" text-anchor="middle">디스크에 안 남김</text>
+<rect x="126" y="512" width="157" height="84" rx="10" fill="#fff" stroke="#b4bde4" stroke-width="1.3"/>
+<path transform="translate(193.5 524.0) scale(.92)" d="M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M3 12h18M12 3c-5 5-5 13 0 18M12 3c5 5 5 13 0 18" fill="none" stroke="#27378c" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="204.5" y="564.0" font-size="14.5" fill="#16181d" text-anchor="middle" font-weight="700">DART</text>
+<text x="204.5" y="582.0" font-size="12" fill="#565b66" text-anchor="middle">공시 원문과 재무 수치</text>
+<rect x="642" y="512" width="157" height="84" rx="10" fill="#fff" stroke="#9a9a92" stroke-width="1.3" stroke-dasharray="5 4"/>
+<path transform="translate(709.5 524.0) scale(.92)" d="M7 18a4 4 0 0 1 0-8a5.5 5.5 0 0 1 10.5 0a4 4 0 0 1 0 8z" fill="none" stroke="#77776f" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="720.5" y="564.0" font-size="14.5" fill="#16181d" text-anchor="middle" font-weight="700">OpenAI GPT</text>
+<text x="720.5" y="582.0" font-size="12" fill="#565b66" text-anchor="middle">직접 고를 때만 씀</text>
+<path d="M204.5 176V202" fill="none" stroke="#27378c" stroke-width="2" marker-end="url(#navy)"/>
+<path d="M892.5 204V178" fill="none" stroke="#27378c" stroke-width="2" marker-end="url(#navy)"/>
+<path d="M283 259H296" fill="none" stroke="#27378c" stroke-width="2" marker-end="url(#navy)"/>
+<path d="M455 259H468" fill="none" stroke="#27378c" stroke-width="2" marker-end="url(#navy)"/>
+<path d="M627 259H640" fill="none" stroke="#27378c" stroke-width="2" marker-end="url(#navy)"/>
+<path d="M799 259H812" fill="none" stroke="#27378c" stroke-width="2" marker-end="url(#navy)"/>
+<path d="M204.5 512V338H332V316" fill="none" stroke="#27378c" stroke-width="2" marker-end="url(#navy)"/>
+<path d="M390.5 316V360" fill="none" stroke="#3b7f5e" stroke-width="2" marker-end="url(#green)"/>
+<path d="M455 416H463V338H504V316" fill="none" stroke="#3b7f5e" stroke-width="2" marker-end="url(#green)"/>
+<path d="M562.5 316V360" fill="none" stroke="#27378c" stroke-width="2" marker-end="url(#navy)" marker-start="url(#navy)"/>
+<path d="M720.5 316V360" fill="none" stroke="#27378c" stroke-width="2" marker-end="url(#navy)" marker-start="url(#navy)"/>
+<path d="M892.5 316V360" fill="none" stroke="#3b7f5e" stroke-width="2" marker-end="url(#green)" marker-start="url(#green)"/>
+<path d="M720.5 470V512" fill="none" stroke="#77776f" stroke-width="2" stroke-dasharray="5 4"/>
+<path d="M128 622H164" fill="none" stroke="#27378c" stroke-width="2" marker-end="url(#navy)"/>
+<text x="172" y="626" font-size="12" fill="#565b66" text-anchor="start">일의 순서</text>
+<path d="M252 622H288" fill="none" stroke="#3b7f5e" stroke-width="2" marker-end="url(#green)"/>
+<text x="296" y="626" font-size="12" fill="#565b66" text-anchor="start">저장하고 읽기</text>
+<path d="M398 622H434" fill="none" stroke="#77776f" stroke-width="2" stroke-dasharray="5 4"/>
+<text x="442" y="626" font-size="12" fill="#565b66" text-anchor="start">골랐을 때만</text>
+<rect x="530" y="614" width="34" height="16" rx="5" fill="none" stroke="#27378c" stroke-width="1.3" stroke-dasharray="5 4"/>
+<text x="572" y="626" font-size="12" fill="#565b66" text-anchor="start">PC 한 대</text>
+<text x="978" y="626" font-size="12" fill="#565b66" text-anchor="end">공시에 질문하기도 같은 저장소와 모델을 씀</text>
+</svg>
