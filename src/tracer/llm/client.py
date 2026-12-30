@@ -9,6 +9,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from threading import Lock
 from typing import Protocol, TypeVar
 
 from pydantic import BaseModel, ValidationError
@@ -147,6 +148,7 @@ class LLMClient:
     cache_dir: Path | None = None
     usage: Usage = field(default_factory=Usage)
     _memory: dict[str, str] = field(default_factory=dict)
+    _lock: Lock = field(default_factory=Lock)  # 여러 문장이 함께 물어도 센 수가 맞게 한다
 
     def ask(
         self,
@@ -169,7 +171,8 @@ class LLMClient:
         key = self._key(prompt, system, user, schema, sample, think)
         saved = self._load(key)
         if saved is not None:
-            self.usage.reused += 1
+            with self._lock:
+                self.usage.reused += 1
             return answer_type.model_validate_json(saved)
 
         problem = ""
@@ -192,15 +195,17 @@ class LLMClient:
     def _call(
         self, system: str, user: str, name: str, schema: dict, sample: int, think: bool
     ) -> str:
-        if self.usage.calls >= self.max_calls:
-            raise LLMUnavailable(f"호출 한도 {self.max_calls}번에 닿음")
-        self.usage.calls += 1
+        with self._lock:
+            if self.usage.calls >= self.max_calls:
+                raise LLMUnavailable(f"호출 한도 {self.max_calls}번에 닿음")
+            self.usage.calls += 1
         more = {"sample": sample} if sample else {}
         if think:
             more["think"] = True
         reply = self.backend.complete(system, user, name, schema, **more)
-        self.usage.input_tokens += reply.input_tokens
-        self.usage.output_tokens += reply.output_tokens
+        with self._lock:
+            self.usage.input_tokens += reply.input_tokens
+            self.usage.output_tokens += reply.output_tokens
         return reply.text
 
     def _key(

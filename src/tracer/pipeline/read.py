@@ -95,25 +95,27 @@ _PATTERNS = [
 ]
 _SCAN = [(kind, re.compile(pattern)) for kind, pattern in _PATTERNS]
 _LOSS = re.compile(r"손실|적자")
+_EARNED = re.compile(r"\s*을\s*(?:냈|내[고며]|거[뒀두둔]|올[렸리린]|남[겼기긴]|기록|달성)")  # "영업이익을 냈다"
 _THAN = re.compile(r"\s*(?:보다|대비|에\s*비해|[와과]\s*비교해|에\s*견줘)")
 _FROM = re.compile(r"\s*에서")
-_WORDS = {
+WORDS = {
     "기록", "달성", "올리", "거두", "내", "나타나", "나타내", "집계", "되", "하", "달하", "그치",
     "머무르", "이르", "기준", "전체", "총", "모두", "한", "해", "동안", "규모", "수준", "당사",
     "회사", "동사", "말", "현재", "시점", "보", "지", "나", "서", "연결", "별도", "누적", "까지",
     "돌아서", "이어가", "가", "들", "오", "이", "같", "기간", "이익", "손실", "적자",
+    "다만", "특히", "반면", "한편", "실제로", "떼", "떼어", "놓", "따로", "보면",
     "가량", "정도", "가까이", "쯤", "조금", "약간", "소폭", "다소", "크게", "크", "많이", "대폭", "훨씬",
 }
-_FREE_TAGS = ("J", "E", "S", "X", "VC", "NNB", "NP")
+FREE_TAGS = ("J", "E", "S", "X", "VC", "NNB", "NP", "MAJ")
 _JOINTS = {"고", "며", "으며", "이고", "이며", "지만", "으나", "나", "는데", "은데", "면서"}
-_STOP = re.compile(r"(?<!되지)(?<!되지\s)않|못(?!\s*미)|아니|것으로|전망|예상|기대|계획|목표|만약|각각|배(?:나|\s(?!넘|이상|수준|가량|정도|쯤))|포인트|%\s*p", re.I)
+STOP = re.compile(r"(?<!되지)(?<!되지\s)않|못(?!\s*미)|아니|것으로|전망|예상|기대|계획|목표|만약|각각|배(?:나|\s(?!넘|이상|수준|가량|정도|쯤))|포인트|%\s*p", re.I)
 
 
 def read_numbers(text: str, names: tuple[str, ...], fiscal_month: int) -> list[NumberClaim] | None:
     """문장 전체를 읽었을 때만 주장을 준다."""
-    if _STOP.search(text):
+    if STOP.search(text):
         return None
-    tokens = _scan(text)
+    tokens = scan(text)
     if not any(t.kind == "항목" for t in tokens):
         return None
     known = [(t.start, t.end) for t in tokens]
@@ -123,7 +125,7 @@ def read_numbers(text: str, names: tuple[str, ...], fiscal_month: int) -> list[N
         m for m in shared_kiwi().tokenize(text)
         if not any(start < m.start + m.len and m.start < end for start, end in known)
     ]
-    if any(m.form not in _WORDS and not m.tag.startswith(_FREE_TAGS) for m in morphemes):
+    if any(m.form not in WORDS and not m.tag.startswith(FREE_TAGS) for m in morphemes):
         return None
 
     claims: list[NumberClaim] = []
@@ -150,7 +152,7 @@ def split_clauses(text: str) -> list[tuple[int, int]]:
     return [(a, b) for a, b in zip(edges, edges[1:]) if text[a:b].strip(" ,.")]
 
 
-def _scan(text: str) -> list[_Token]:
+def scan(text: str) -> list[_Token]:
     tokens, at = [], 0
     while at < len(text):
         for kind, pattern in _SCAN:
@@ -188,7 +190,7 @@ def _clause(
         return []
     short = items[0].match.group("short")
     label = {"영업": "영업이익"}.get(short, "당기순이익") if short else items[0].match.group("item")
-    item = _item_name(label)
+    item = item_name(label)
     account = find_account(item)
     balance = bool(account and account.is_balance) or item == "부채비율"
     words = text[start:end]
@@ -382,10 +384,51 @@ def _clause(
         ))
     if not claims and common["loss"]:  # "영업손실을 냈다"
         claims.append(NumberClaim(kind="손익", value="적자", period=period, **common))
+    if not claims and item in ("영업이익", "당기순이익") and _EARNED.match(text, items[0].end):
+        claims.append(NumberClaim(kind="손익", value="흑자", period=period, **common))
     return claims
 
 
-def _item_name(label: str) -> str:
+@dataclass(frozen=True)
+class Said:
+    """글에 해와 함께 적힌 때 하나."""
+
+    words: str
+    year: int
+    kind: str  # 해, 분기, 누적, 말, 일("2026년 4월에 합병했다"처럼 어떤 일이 있던 때)
+    period: Period | None
+
+
+# "2025년 한 해의 세 배", "2025년보다"의 2025년은 견주려고 꺼낸 때다
+_COMPARED = re.compile(
+    r"(?:\s*(?:한\s*해|연간|전체))?(?:\s*(?:매출|실적|이익|규모|수준))?"
+    r"(?:보다|\s*대비|에\s*비해|의\s*(?:절반|\d|[가-힣]+\s*배)|[을를]\s*(?:이미\s*)?(?:넘|웃|앞))"
+)
+
+
+def find_periods(text: str, fiscal_month: int) -> list[Said]:
+    """이 글이 말하는 때. 견주려고 꺼낸 때는 뺀다."""
+    found = []
+    for match in re.finditer(rf"(?<!\d)(?:{_PERIOD})(?:\s*누적)?", text):
+        if not match.group("year") or _COMPARED.match(text, match.end()):
+            continue
+        words, after = match.group().strip(), text[match.end():]
+        year, period = int(match.group("year")), None
+        if match.group("month"):
+            kind = "말"
+        elif match.group("none") is not None:
+            kind = "일" if re.match(r"\s*(?:\d{1,2}\s*월|들어|초|중)", after) else "해"
+            period = Period(year, 4, True) if kind == "해" else None
+        else:
+            period = _period(match, fiscal_month, False, None)
+            if period and words.endswith("누적"):
+                period = replace(period, cumulative=True)
+            kind = "누적" if not period or period.cumulative else "분기"
+        found.append(Said(words, year, kind, period))
+    return found
+
+
+def item_name(label: str) -> str:
     if label in ("매출영업이익률", "당기순이익률"):
         return "영업이익률" if "영업" in label else "순이익률"
     account = find_account(label)

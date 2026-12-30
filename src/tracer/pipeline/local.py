@@ -21,6 +21,7 @@ RECHECK_PROMPT = "recheck_local_v2"
 FOCUS_PROMPT = "focus_local_v1"
 OPINION_PROMPT = "opinion_local_v1"
 VOTES = 3
+_CHINESE = re.compile(r"[\u4e00-\u9fff]+")
 THINK = True
 _NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
 _COUNTS = {
@@ -41,6 +42,11 @@ def is_opinion(llm: LLMClient, text: str, sample: int = 0) -> bool:
     """주장을 나누면서 의견이라고 한 문장을 다시 본다. 매출이 어디에서 나오는지도 의견이라고 하는 일이 있다."""
     ask = f"<문장>\n{text}\n</문장>"
     return llm.ask(OPINION_PROMPT, ask, Opinion, sample=sample).kind == "의견"
+
+
+def stray_chinese(text: str, evidence: str) -> list[str]:
+    """근거에 없는데 모델이 섞어 쓴 한자. Qwen은 가끔 "화성而不是에"처럼 중국어로 샌다."""
+    return [word for word in _CHINESE.findall(text) if word not in evidence]
 
 
 def in_digits(text: str) -> str:

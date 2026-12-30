@@ -23,7 +23,7 @@ from tracer.pipeline.verdict import (
     Findings,
     decide,
 )
-from tracer.pipeline.verify import Verifier, check_claims
+from tracer.pipeline.verify import Verifier, _readable, check_claims
 from tracer.retrieval.search import Chunk, Searcher, split_table, split_text
 from tests.test_facts import MPLUS, repo  # noqa: F401
 
@@ -75,7 +75,10 @@ def judge(label, *evidence):
 
 
 @pytest.fixture
-def verify(repo, searcher):  # noqa: F811
+def verify(repo, searcher, monkeypatch):  # noqa: F811
+    monkeypatch.setattr("tracer.pipeline.verify.TOGETHER", 1)
+    monkeypatch.setattr("tracer.pipeline.verify.TOGETHER_LOCAL", 1)  # 가짜 모델은 답을 차례대로 준다
+
     def _verify(text, *answers, max_calls=40):
         backend = FakeBackend(*answers)
         verifier = Verifier(
@@ -388,3 +391,9 @@ def test_sentences_that_cannot_be_checked(verify):
         results, backend = verify(text, claims(claim(text)))
         assert results[0].claims[0].verdict == UNKNOWN
         assert len(backend.asked) == 1
+
+
+def test_reason_with_stray_chinese_is_left_out():
+    assert _readable("화성而不是에 짓지 않는다. 천안에 땅을 샀다.", "천안 용지") == "천안에 땅을 샀다."
+    assert _readable("화성而不是에 짓지 않는다", "천안 용지") == ""
+    assert _readable("제품은 Heat Exchanger 外이다", "Heat Exchanger 外") == "제품은 Heat Exchanger 外이다"

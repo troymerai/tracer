@@ -2,6 +2,7 @@
 
 import re
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from difflib import SequenceMatcher
@@ -27,14 +28,17 @@ from tracer.facts.compare import (
 )
 from tracer.llm.client import LLMClient, LLMError, LLMUnavailable
 from tracer.llm.schemas import Claim, ClaimList, Judgement
-from tracer.pipeline.local import LocalJudge, in_digits, is_opinion
-from tracer.pipeline.read import NumberClaim, read_numbers, split_clauses
+from tracer.pipeline.linking import Linked, link
+from tracer.pipeline.local import LocalJudge, in_digits, is_opinion, stray_chinese
+from tracer.pipeline.read import NumberClaim, find_periods, read_numbers, split_clauses
 from tracer.pipeline.verdict import OPINION, UNKNOWN, Findings, decide
 from tracer.retrieval.search import Chunk, Searcher, expand_query
 from tracer.retrieval.tables import describe, in_eok
 
 CLAIM_PROMPT = "claims_v3"
 JUDGE_PROMPT = "judge_v3"
+TOGETHER = 4  # 함께 대조하는 문장 수
+TOGETHER_LOCAL = 8  # 로컬 모델은 함께 물을수록 빠르다. 같은 10문장이 넷이면 43초, 여덟이면 24초
 TOP = 5  # 모델에 주는 근거 수. 7개로 늘리면 헷갈려서 더 틀린다
 
 # 3년치 공시만으로는 확인할 수 없는 말
@@ -53,9 +57,7 @@ _YEAR = re.compile(r"((?:19|20)\d{2})\s*년")
 # 앞 문장이 없으면 무엇을 가리키는지 알 수 없는 말
 _POINTING = re.compile(r"^(?:\S+\s+)?(?:그|이|해당)\s+(?!회사|기간|밖|외|중|후|때|가운데|결과)[가-힣]+")
 KEPT_YEARS = 3  # 받아 두는 공시의 햇수
-_PERIOD = re.compile(
-    r"20\d{2}\s*년\s*(?:[1-4]\s*분기(?:\s*누적)?|상반기|연간)?|20\d{2}\s*Q[1-4]", re.I
-)
+_QUARTER_CODE = re.compile(r"20\d{2}\s*Q[1-4]", re.I)
 _DATE_WORDS = re.compile(r"\d+\s*(?:년|분기|월|일)")
 _NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
 
@@ -97,27 +99,41 @@ class Verifier:
         self, text: str, report: Callable[[SentenceResult], None] = lambda result: None
     ) -> list[SentenceResult]:
         sentences = split_sentences(text)
-        first_period = _first_period(sentences[:3])
-        results = []
+        linked = link(
+            [s.text for s in sentences], self.calc.fiscal_month, int(self.calc.as_of[:4])
+        )
+        first_period = self._first_period(linked[:3])
         stopped = ""
-        for i, sentence in enumerate(sentences):
-            result = SentenceResult(sentence, self.llm.backend.model)
-            if stopped:
-                result.problem = stopped
-            else:
-                before = [s.text for s in sentences[max(0, i - 2) : i]]
-                try:
-                    self._sentence(result, sentences[0].text, before, first_period)
-                except LLMError as error:
-                    result.problem = str(error)
-                except LLMUnavailable as error:
-                    result.problem = stopped = str(error)
-            results.append(result)
-            report(result)
-        return results
 
-    def _sentence(self, result, title: str, before: list[str], first_period) -> None:
-        text = result.sentence.text
+        def check(i: int) -> SentenceResult:
+            nonlocal stopped
+            result = SentenceResult(sentences[i], self.llm.backend.model, problem=stopped)
+            if stopped:
+                return result
+            before = [x.text for x in linked[max(0, i - 2) : i]]
+            try:
+                self._sentence(result, linked[i], sentences[0].text, before, first_period)
+            except LLMError as error:
+                result.problem = str(error)
+            except LLMUnavailable as error:
+                result.problem = stopped = str(error)
+            return result
+
+        with ThreadPoolExecutor(TOGETHER_LOCAL if self.llm.backend.local else TOGETHER) as pool:
+            waiting = [pool.submit(check, i) for i in range(len(sentences))]
+            try:
+                for future in as_completed(waiting):  # 먼저 끝난 문장부터 알린다
+                    report(future.result())
+            except BaseException:
+                pool.shutdown(wait=False, cancel_futures=True)
+                raise
+        return [future.result() for future in waiting]
+
+    def _sentence(
+        self, result, linked: Linked, title: str, before: list[str], first_period
+    ) -> None:
+        text = linked.text
+        first_period = linked.period or first_period
         context = [title, *(b for b in before if b != title)] if before else []
         read, left = self._read(text)
         checked = [self._read_number(c, first_period) for c in read]
@@ -125,10 +141,23 @@ class Verifier:
             for claim in self._claims(text, context):
                 if not any(_same_part(claim.quote, c.quote) for c in read):
                     checked.append(self._check(claim, text, first_period, not context))
+        if linked.cuts:
+            checked = [
+                replace(c, quote=linked.back(c.quote), notes=(*linked.notes, *c.notes)) for c in checked
+            ]
         result.claims = checked
         covered = {n for c in checked for n in _NUMBER.findall(c.quote)}
-        numbers = _NUMBER.findall(_DATE_WORDS.sub(" ", text))
+        numbers = _NUMBER.findall(_DATE_WORDS.sub(" ", linked.original))
         result.unchecked_numbers = [n for n in numbers if n not in covered]
+
+    def _first_period(self, sentences: list[Linked]) -> Period | None:
+        """앞에서 때를 말하지 않은 문장은 초안 첫머리에 적힌 때를 따른다."""
+        for sentence in sentences:
+            if said := [f.period for f in find_periods(sentence.text, self.calc.fiscal_month) if f.period]:
+                return said[0]
+            if match := _QUARTER_CODE.search(sentence.text):
+                return parse_period(match.group())
+        return None
 
     def _read(self, text: str) -> tuple[list[NumberClaim], bool]:
         """코드로 읽은 주장과, 모델에 물을 말이 남았는지."""
@@ -311,7 +340,7 @@ class Verifier:
             quote=claim.quote,
             verdict=decide(Findings(judgement=judgement.label)),
             evidence=tuple(dict.fromkeys(c.span_id for c in used)),
-            reason=judgement.reason,
+            reason=_readable(judgement.reason, "\n".join(c.text for c in chunks)),
         )
 
     def _too_old(self, quote: str, chunks: list[Chunk]) -> bool:
@@ -329,7 +358,7 @@ class Verifier:
         quote = claim.quote
         if self.llm.backend.local:
             text, quote = in_digits(text), in_digits(quote)
-        evidence = "\n\n".join(f"[E{i}] {_show(c, text)}" for i, c in enumerate(chunks, 1))
+        evidence = "\n\n".join(f"[E{i}] {show_chunk(c, text)}" for i, c in enumerate(chunks, 1))
         if self.llm.backend.local:
             evidence = written_as(text, evidence)
         user = (
@@ -364,7 +393,14 @@ _PRICE = re.compile(r"가격|단가|값|비싸|싸[다진졌]|평균|[당]\s*\d"
 _SALES = re.compile(r"매출|팔[았린렸아]|판매")
 
 
-def _show(chunk: Chunk, sentence: str) -> str:
+def _readable(reason: str, evidence: str) -> str:
+    """중국어가 섞인 문장은 빼고 보여 준다. 근거와 판정은 그대로 남는다."""
+    if not stray_chinese(reason, evidence):
+        return reason
+    return " ".join(s for s in re.split(r"(?<=\.)\s+", reason) if not stray_chinese(s, evidence))
+
+
+def show_chunk(chunk: Chunk, sentence: str) -> str:
     """모델에 줄 근거 하나."""
     head = f"{chunk.report_name}, 접수일 {chunk.rcept_date}, {chunk.toc.split(' > ')[-1]}"
     if chunk.unit:
@@ -435,7 +471,9 @@ def tidy(answer: ClaimList, text: str) -> ClaimList:
             if _squeeze(number.group()) in _squeeze(text):
                 value = number.group().strip()
         kind = claim.kind
-        if claim.metric == "손익 전환" and claim.item in RATIOS:
+        # "순이익이 840억 원"을 순이익률로 적는 일이 있다
+        not_rate = claim.metric == "손익 전환" or not re.search(r"율|률|%", text)
+        if not_rate and claim.item in ("영업이익률", "순이익률"):
             claim = claim.model_copy(update={"item": claim.item.removesuffix("률")})
         if kind == "의견" and _DONE.search(text) and not _GUESS.search(text):
             kind = "사실"  # "2022년부터 2024년까지 줄었다"는 지나간 일이라 공시로 볼 수 있다
@@ -510,14 +548,6 @@ def check_claims(answer: ClaimList, text: str, context: list[str]) -> str:
 
 def _squeeze(text: str) -> str:
     return re.sub(r"\s", "", text)
-
-
-def _first_period(sentences: list[Sentence]) -> Period | None:
-    for sentence in sentences:
-        match = _PERIOD.search(sentence.text)
-        if match:
-            return parse_period(match.group(0))
-    return None
 
 
 def _unknown(claim: Claim | NumberClaim, reason: str) -> ClaimResult:

@@ -183,7 +183,29 @@ def test_tidy_restores_what_the_model_changed():
     assert found.value == "359억 원"
 
 
+def test_tidy_does_not_take_profit_for_a_rate():
+    text = "3분기만 놓고 보면 순이익이 840억 원가량이다."
+    answer = ClaimList(claims=[claim(text, "재무수치", item="순이익률", metric="금액", value="840억 원", period="2026Q3")])
+    assert tidy(answer, text).claims[0].item == "순이익"
+
+
+def test_looking_at_one_quarter():
+    [found] = read("2026년 3분기만 떼어 보면 연결 순이익이 840억 원가량이다.")
+    assert (found.item, found.kind) == ("당기순이익", "금액")
+
+
 @pytest.mark.parametrize(("said", "up"), [("더 냈다", True), ("덜 냈다", False)])
 def test_earning_more_or_less_than_last_year(said, up):
     [found] = read(f"엠플러스는 2026년 3분기 영업이익을 1년 전보다 {said}.")
     assert found.up is up
+
+
+@pytest.mark.parametrize("opening", ["", "다만 ", "하지만 ", "반면 "])
+def test_profit_without_a_number(opening):
+    [found] = read(f"{opening}2026년 3분기에는 연결 순이익을 냈다.")
+    assert (found.item, found.kind, found.value, found.basis) == ("당기순이익", "손익", "흑자", "연결")
+
+
+def test_no_profit_is_left_to_the_model():
+    assert read("2026년 3분기에는 영업이익을 내지 못했다.") is None
+    assert read("2026년 3분기에는 매출을 냈다.") is None

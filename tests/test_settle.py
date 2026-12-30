@@ -109,3 +109,8 @@ def test_limits_are_read_from_the_claim():
 def test_scale_split_from_the_number():
     assert same_number("330만 명", "330", "만 명", None) is True
     assert same_number("330만 명", "340", "만 명", None) is False
+
+
+@pytest.mark.parametrize(("claimed", "filed", "unit"), [("8 천만 원", "80", "백만원"), ("8천만 원", "8,000", "만 원")])
+def test_salary_written_in_millions(claimed, filed, unit):
+    assert same_number(claimed, filed, unit, "백만원") is True

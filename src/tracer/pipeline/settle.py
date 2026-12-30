@@ -16,7 +16,7 @@ _SCALE = {
 }
 _PART = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*(조|[천백십]?억|천만|백만|만|천)?")
 _DIGIT_WORDS, _TENS = "일이삼사오육칠팔구", {"십": 10, "백": 100, "천": 1000}
-_IN_WORDS = re.compile(r"(?<![\d가-힣])금?\s*([일이삼사오육칠팔구십백천만억조]{2,})(?=\s*원)")
+_IN_WORDS = re.compile(r"(?<![\d가-힣])(?<!\d\s)금?\s*([일이삼사오육칠팔구십백천만억조]{2,})(?=\s*원)")
 _MONEY = re.compile(r"원|달러|엔|위안|유로")
 _DATE = re.compile(r"[\d\s년월일분기상하반말초.~∼-]*(?:년|월|일|분기|반기)[\s말초]*(?:누적)?")
 _QUANTITY = re.compile(r"\s*(?:약|총|모두|[△▲+−-])?\s*\d")
@@ -114,8 +114,8 @@ def same_number(
             scales = {Decimal(_SCALE.get(known.group(1), 1))}
         else:
             scales |= {Decimal(10**3), Decimal(10**6)}
-        # 억 원으로 풀어 붙인 값을 옮기기도 한다.
-        if words := re.match(r"\s*(조|억)", unit):
+        # "80(8,000만 원)"처럼 풀어 붙인 값을 옮기기도 한다.
+        if words := re.match(r"\s*(조|억|천만|만)", unit):
             scales.add(Decimal(_SCALE[words.group(1)]))
     elif (words := re.match(r"\s*(만|천)", unit)) and not re.search(r"[조억만천]", filed):
         scales.add(Decimal(_SCALE[words.group(1)]))  # "330만 명"을 330과 "만 명"으로 나누어 옮긴다
