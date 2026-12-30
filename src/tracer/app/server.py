@@ -266,7 +266,7 @@ def create_app(
             latest = repo.latest_period(wanted.company, as_of) if name else None
             if not latest:
                 raise HTTPException(404, "받아 둔 공시가 없는 회사입니다.")
-            llm = LLMClient(connect_model(choose(wanted.model)), max_calls=6)
+            llm = LLMClient(connect_model(choose(wanted.model)), max_calls=8)
             searcher = library.searcher(repo, wanted.company, as_of)
             searcher.rerank = connect_reranker()
             reply = ask(
@@ -282,6 +282,9 @@ def create_app(
                 "detail": reply.detail,
                 "formula": reply.formula,
                 "passages": reply.passages,
+                "tables": reply.tables,
+                "more": reply.more,
+                "unsure": reply.unsure,
                 "sources": views.sources(
                     repo, reply.evidence, f"{wanted.question} {reply.search}"
                 ),

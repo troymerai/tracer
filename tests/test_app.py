@@ -24,6 +24,10 @@ def question(kind="수치", **fields):
     return {"kind": kind, **empty, **fields}
 
 
+def fits(how="맞음"):
+    return {"asked": "", "quote": "", "fits": how}
+
+
 @pytest.fixture
 def talk(repo, searcher):  # noqa: F811
     def _talk(text, answer, previous=None, written=()):
@@ -43,7 +47,7 @@ def test_number_question_then_follow_up(talk):
     )
     assert reply.text == "2026년 3분기 연결 영업이익률은 -12.46%입니다."
     assert "/" in reply.formula and len(reply.evidence) == 2
-    more, backend = talk("누적으로는?", question(period="2026Q3누적"), reply.subject)
+    more, backend = talk("누적으로 따지면?", question(period="2026Q3누적"), reply.subject)
     assert more.text.startswith("2026년 3분기 누적 연결 영업이익률은")
     assert "<직전>2026Q3 연결 영업이익률 비율</직전>" in backend.asked[0]
 
@@ -80,9 +84,9 @@ CB = ("전환사채 잔액은?", question("서술", search="전환사채 잔여�
 
 
 def test_story_question_is_answered_in_words(talk):
-    reply, backend = talk(*CB, written=[written("전환사채는 66.4억 원 남았습니다.")])
+    reply, backend = talk(*CB, written=[written("전환사채는 66.4억 원 남았습니다."), fits()])
     assert (reply.text, reply.evidence) == ("전환사채는 66.4억 원 남았습니다.", ("a#p-2",))
-    assert not reply.passages
+    assert not reply.passages and not reply.unsure
     assert "6,644,735,424원" in backend.asked[1]
 
 
@@ -100,15 +104,16 @@ def test_stray_chinese_is_not_shown():
 
 def test_only_the_wrong_sentence_is_dropped(talk):
     said = "전환사채는 66.4억 원 남았습니다. 처음에는 70억 원이었습니다."
-    reply, backend = talk(*CB, written=[written(said)])
+    reply, backend = talk(*CB, written=[written(said), fits()])
     assert reply.text == "전환사채는 66.4억 원 남았습니다."
-    assert len(backend.asked) == 2
+    assert len(backend.asked) == 3
 
 
 def test_no_answer_in_the_filings_shows_passages(talk):
     reply, _ = talk(*CB, written=[written("", "없음", ())])
     assert reply.text == "공시에서 답을 찾지 못했습니다."
     assert reply.passages and reply.evidence[0] == "a#p-2"
+    assert "직접 확인할 곳: " in reply.detail
 
 
 @pytest.mark.parametrize(

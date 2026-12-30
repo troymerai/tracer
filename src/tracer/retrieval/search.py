@@ -354,7 +354,9 @@ class Searcher:
                 )
                 c = self.chunks[j] if alike >= SAME_FORM else c
             kept.setdefault(c.span_id, c)
-        return list(kept.values())
+        # 담보처럼 줄이 바뀐 표는 같은 표로 보이지 않는다. 같은 주석의 최근 표를 찾았으면 지난 표는 뺀다.
+        now = {t for c in kept.values() if c.rcept_no == max(reports, default="") and (t := _note(c))}
+        return [c for c in kept.values() if c.rcept_no == max(reports, default="") or _note(c) not in now]
 
     def _alike(self, i: int, j: int) -> float:
         # "당반기"와 "당분기"는 같은 서식의 다른 때다. 표 앞의 문장은 보고서마다 바뀌어 견주지 않는다.
@@ -429,6 +431,14 @@ def _years_compared(query: str) -> set[int]:
     if said and _YEAR_AGO.search(query):
         said.add(min(said) - 1)
     return said if len(said) > 1 else set()
+
+
+def _note(chunk: Chunk) -> str:
+    """주석 표의 제목. "14. 담보제공자산 (연결)"에서 번호를 뺀다. 주석 전체가 한 덩이면 빈 글."""
+    title = _section(chunk)
+    if not chunk.table or "재무제표 주석" not in chunk.toc or "재무제표 주석" in title:
+        return ""
+    return re.sub(r"^[\d.\s-]+", "", title)
 
 
 def _section(chunk: Chunk) -> str:

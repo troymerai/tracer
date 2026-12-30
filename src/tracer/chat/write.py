@@ -28,6 +28,7 @@ _UNREAD = re.compile(r"(\d[\d,]*)\s*(천|백만)\s*원")
 _DATE = re.compile(r"(20\d\d)\s*년(?:\s*(?:(?:\d{1,2}\s*월?\s*[~∼-]\s*)?(\d{1,2})\s*월(?:\s*(\d{1,2})\s*일)?|([1-4])\s*분기))?")
 _NONE = re.compile(r"없|않|아니|못|해당\s*사항|(?:=|\|)\s*-\s*(?:[;|]|$)", re.M)  # 표의 "-"도 없다는 뜻이다
 _ADDED_UP = re.compile(r"주요 제품|매출 및 수주|생산설비|직원 등의 현황")
+_TOTAL = re.compile(r"\s*\[\s*(?:합\s*계|총\s*계|총?\s*매출액?|계|영업수익|수익\(매출액\))\s*\]")
 _SENTENCES = re.compile(r"(?<=다\.)\s+")
 _LINE = 300  # 공시에 적힌 줄을 그대로 보여 줄 때의 길이
 # 모델이 "2026 년 3 월", "( 주)"처럼 띄어 쓰는 버릇
@@ -43,21 +44,24 @@ _LONG_EOK = re.compile(r"(\d{1,3}(?:,\d{3})+(?:\.\d+)?)\s*억\s*원")
 
 
 def write(
-    question: str, search: str, chunks: list[Chunk], llm: LLMClient, fiscal_month: int = 12
+    question: str, search: str, chunks: list[Chunk], llm: LLMClient, fiscal_month: int = 12, part: bool = False
 ) -> tuple[str, list[Chunk]]:
-    """(답, 근거로 쓴 구간). 답을 찾지 못했거나 믿을 수 없으면 빈 글을 준다."""
+    """(답, 근거로 쓴 구간). 답을 찾지 못했거나 믿을 수 없으면 빈 글을 준다.
+
+    part는 "냉동 제품 매출"처럼 회사의 한 부분을 묻는 질문이다. 합계 줄로 답하지 못하게 한다.
+    """
     for start in range(0, len(chunks), READ):
-        text, used = _write(question, search, chunks[start : start + READ], llm, fiscal_month)
+        text, used = _write(question, search, chunks[start : start + READ], llm, fiscal_month, part)
         if text:
             return text, used
     return "", []
 
 
 def _write(
-    question: str, search: str, chunks: list[Chunk], llm: LLMClient, fiscal_month: int
+    question: str, search: str, chunks: list[Chunk], llm: LLMClient, fiscal_month: int, part: bool
 ) -> tuple[str, list[Chunk]]:
     # "억 원"을 붙이면 표의 금액 옆에 억 원으로 푼 값이 함께 나온다.
-    shown = [_with_span(show_chunk(c, f"{question} {search} 억 원"), c, fiscal_month) for c in chunks]
+    shown = [as_shown(c, question, search, fiscal_month) for c in chunks]
     units = [(text, c.unit) for text, c in zip(shown, chunks, strict=True)]
     names = {f"E{i}" for i in range(1, len(chunks) + 1)}
     amounts = set().union(*(money_in(text, unit) for text, unit in units))
@@ -72,6 +76,9 @@ def _write(
         return " ".join([first, *(s for s in rest if not made_up(s, written, amounts))]), []
 
     def check(answer: Written) -> str:
+        numbers = [line for line in answer.lines if re.search(r"\d", line)]
+        if part and answer.found == "있음" and numbers and all(_TOTAL.match(line) for line in numbers):
+            return "질문은 회사 전체가 아니라 한 부분의 값을 묻는데 합계 줄만 옮김. 물은 것이 적힌 줄을 옮긴다. 없으면 found를 없음으로 둔다"
         lines.extend(answer.lines)
         if answer.found == "없음":
             return ""
@@ -101,6 +108,11 @@ def _write(
     if answer.found == "없음":
         return "", []
     return neat(trusted(answer.answer)[0]), [chunks[int(e[1:]) - 1] for e in dict.fromkeys(answer.evidence)]
+
+
+def as_shown(chunk: Chunk, question: str, search: str, fiscal_month: int) -> str:
+    """모델에게 보여 주는 구간의 글."""
+    return _with_span(show_chunk(chunk, f"{question} {search} 억 원"), chunk, fiscal_month)
 
 
 def _with_span(text: str, chunk: Chunk, fiscal_month: int) -> str:

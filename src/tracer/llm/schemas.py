@@ -76,6 +76,14 @@ class Written(Strict):
     answer: str
 
 
+class Fits(Strict):
+    """채팅의 답이 물은 것에 맞는지 다시 본 것."""
+
+    asked: str
+    quote: str
+    fits: Literal["맞음", "모자람", "다름"]
+
+
 class Question(Strict):
     kind: Literal["수치", "서술", "투자 의견", "다른 회사", "불분명"]
     item: Item | None

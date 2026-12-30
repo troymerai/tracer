@@ -139,3 +139,14 @@ def test_the_same_table_is_taken_from_the_newest_report_even_if_the_section_was_
     words = chunk("words", "유럽에 공장이 있다", "20260515000001", TOC)
     found = Searcher([old, new, other, words]).newest([old, words, new])
     assert [c.span_id for c in found] == ["newest", "words"]
+
+
+def test_an_old_note_is_dropped_when_the_newest_report_has_the_same_note():
+    """줄이 바뀐 담보 표. 지난 표의 공장까지 함께 답하면 틀린다."""
+    def pledge(span, number, text, rcept, month):
+        made = chunk(span, text, rcept, f"III. 재무에 관한 사항 > 3. 연결재무제표 주석 > {number}. 담보제공자산 (연결)")
+        return replace(made, report_name=f"분기보고서 (2026.{month})", table=(Row(("가나은행",), (), 1),))
+
+    old, new = pledge("old", 15, "남양주공장 경산공장", "20260515000001", "03"), pledge("new", 14, "남양주공장", "20261116000001", "09")
+    other = replace(old, span_id="lease", toc=old.toc.replace("담보제공자산", "리스"))
+    assert [c.span_id for c in Searcher([old, new, other]).newest([old, other, new])] == ["lease", "new"]

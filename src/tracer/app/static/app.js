@@ -421,11 +421,24 @@ function finish() {
 
 /* ---------- 질문 ---------- */
 const FIRST = ['3분기 영업이익률이 얼마야?', '전환사채는 얼마나 남았어?', '매출은 주로 어디서 나와?'];
-const MORE = ['누적으로는?', '작년 같은 기간에는?', '별도 기준으로는?'];
 let log = [];
 let subject = null;
 let chatTurn = 0;
 
+function valueTable([head, ...rows]) {
+  const table = make('table');
+  const line = (cells, tag) => {
+    const row = make('tr');
+    row.append(...cells.map((text, i) => {
+      const cell = make(i ? tag : 'th', '', text);
+      cell.scope = tag === 'th' ? 'col' : 'row';
+      return cell;
+    }));
+    return row;
+  };
+  table.append(line(head, 'th'), ...rows.map(cells => line(cells, 'td')));
+  return table;
+}
 function drawLog() {
   const out = [make('div', 'it')];
   out[0].append(make('p', '', !company ? '위에서 회사를 먼저 골라 주세요.'
@@ -437,8 +450,9 @@ function drawLog() {
     if (entry.error) box.append(make('p', '', entry.error));
     else if (!entry.reply) box.append(make('p', '', '공시를 찾는 중입니다'));
     else {
-      const { text, detail, formula, sources } = entry.reply;
-      box.append(make('p', 'an', text));
+      const { text, detail, formula, tables, sources, unsure } = entry.reply;
+      if (unsure) box.append(make('p', 'un', '확실하지 않은 답입니다'));
+      box.append(make('p', 'an', text), ...tables.map(valueTable));
       if (formula) box.append(make('p', 'c', formula));
       if (detail) box.append(make('p', '', detail));
       box.append(...sources.map(sourceButton));
@@ -447,7 +461,7 @@ function drawLog() {
   const last = log.at(-1);
   if (usable() && (!last || last.reply || last.error)) {
     const box = make('div', 'sg');
-    for (const text of last?.reply?.formula ? MORE : FIRST) {
+    for (const text of last?.reply?.more.length ? last.reply.more : FIRST) {
       const b = make('button', '', text);
       b.onclick = () => say(text);
       box.append(b);

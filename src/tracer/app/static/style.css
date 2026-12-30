@@ -109,7 +109,12 @@ progress{display:block;width:100%;height:10px;accent-color:#c8161d;margin:20px 0
 .it{align-self:flex-start;background:light-dark(#fff,#3d3d3b);border-bottom-left-radius:4px}
 .it p{margin:0}
 .it .an{font-weight:700;font-size:17px}
+.it .un{color:var(--red);font-size:14px;font-weight:700}
 .it .c{color:var(--dim);font-size:14px;font-variant-numeric:tabular-nums}
+.it table{border-collapse:collapse;margin:8px 0;font-size:15px;font-variant-numeric:tabular-nums}
+.it :is(th,td){padding:4px 14px 4px 0;text-align:right;font-weight:400;white-space:nowrap;border-bottom:1px solid var(--line)}
+.it :is(th,td):first-child{text-align:left}
+.it tr:first-child th{color:var(--dim);font-size:14px}
 .sg{align-self:flex-end;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px;margin-top:6px}
 .sg button{border:1px solid var(--line);background:none;border-radius:22px;padding:0 15px;min-height:44px}
 .sg button:hover{border-color:var(--ink)}
