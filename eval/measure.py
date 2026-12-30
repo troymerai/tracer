@@ -72,17 +72,15 @@ def measure(backend) -> dict:
         verifier = Verifier(calc, searcher, llm)
         verifier._claims = clock.wrap(verifier._claims, SPLITTING)
         verifier._judge = clock.wrap(verifier._judge, JUDGING)
-        ends = [time.perf_counter()]
-        verifier.run(text, lambda _: ends.append(time.perf_counter()))
+        started = time.perf_counter()
+        verifier.run(text)
+        total = time.perf_counter() - started
     finally:
         repo.close()
-    each = [b - a for a, b in zip(ends, ends[1:], strict=False)]
-    total = ends[-1] - ends[0]
-    inside = sum(clock.seconds[n] for n in (SPLITTING, JUDGING, "검색"))
     return {
         "chunks": len(chunks),
-        "seconds": {**clock.seconds, "수치 비교와 나머지": total - inside, "대조 합계": total},
-        "slowest_sentence": max(each),
+        # 여러 문장을 함께 돌리므로 단계마다 더한 시간은 대조 합계보다 길다
+        "seconds": {**clock.seconds, "대조 합계": total},
         "calls": llm.usage.calls,
         "tokens": [llm.usage.input_tokens, llm.usage.output_tokens],
         "cost": llm.usage.cost(backend.model),
@@ -109,7 +107,6 @@ def main() -> None:
     summary = {
         "model": backend.model, "sentences": 10, "times": args.times,
         "chunks": runs[0]["chunks"], "median_seconds": middle,
-        "slowest_sentence": round(max(r["slowest_sentence"] for r in runs), 1),
         "calls": [r["calls"] for r in runs], "tokens": [r["tokens"] for r in runs],
         "cost": [r["cost"] for r in runs], "gpu_memory_used_total": gpu_memory(),
     }
