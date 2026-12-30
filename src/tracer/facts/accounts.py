@@ -23,7 +23,7 @@ ACCOUNTS = {
         Account("cost_of_sales", "매출원가", False, ("ifrs-full_CostOfSales",), ("매출원가",)),
         Account(
             "gross_profit", "매출총이익", False, ("ifrs-full_GrossProfit",),
-            ("매출총이익", "매출총손실", "매출총손익"),
+            ("매출총이익", "매출총손실", "매출총손익", "매출이익", "총이익"),
         ),
         Account(
             "sga", "판매비와관리비", False,
@@ -31,7 +31,7 @@ ACCOUNTS = {
                 "dart_TotalSellingGeneralAdministrativeExpenses",
                 "ifrs-full_SellingGeneralAndAdministrativeExpense",
             ),
-            ("판매비와관리비", "판매비와일반관리비", "판매및일반관리비", "판매비및관리비", "판관비"),
+            ("판매비와관리비", "판매비와일반관리비", "판매및일반관리비", "판매비및관리비", "판매관리비", "판관비"),
         ),
         Account(
             "operating_income", "영업이익", False, ("dart_OperatingIncomeLoss",),

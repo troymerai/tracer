@@ -5,9 +5,11 @@
 
 import re
 
+from tracer.chat.years import with_to
+from tracer.facts.calc import Period
 from tracer.llm.client import LLMClient, LLMError
 from tracer.llm.schemas import Fits
-from tracer.pipeline.read import scan
+from tracer.pipeline.read import LABELS, item_name, scan
 from tracer.retrieval.search import Chunk
 
 FITS_PROMPT = "fits_v1"
@@ -47,6 +49,29 @@ def left_out(text: str) -> list[str]:
         m.group().strip() for m in _NUMBER.finditer(text)
         if not any(start < m.end() and m.start() < end for start, end in known)
     ]
+
+
+def asked_items(question: str) -> dict[str, str]:
+    """질문에 글자로 적힌 재무 항목과 적힌 말. 질문을 읽는 규칙과 따로, 띄어쓰기를 모두 지우고 긴 이름부터 찾는다."""
+    text, found = re.sub(r"\s", "", question), {}
+    for label in LABELS:
+        if re.search(rf"{label}(?![률율])", text):  # "이번 분기 순이익률"은 분기순이익이 아니다
+            found.setdefault(item_name(label), label)
+            text = re.sub(rf"{label}(?![률율])", " ", text)
+    return found
+
+
+def misread(question: str, text: str, item: str, period: Period) -> str:
+    """답하려는 항목이나 기간이 질문에 적힌 것과 다르면 그 까닭. text는 "작년"을 해로 바꾼 질문이다."""
+    named = asked_items(question)
+    if named and item not in named:
+        return f"질문에는 '{next(iter(named.values()))}'라고 적혀 있는데 {with_to(item)} 답했습니다."
+    times = [t.match for t in scan(text) if t.kind == "때"]
+    years = {int(m["year"]) for m in times if m["year"]}
+    quarters = {int(m["quarter"]) for m in times if m["quarter"]}
+    if years and period.year not in years or quarters and period.quarter not in quarters:
+        return f"질문에 적힌 때와 다른 {period} 값으로 답했습니다."
+    return ""
 
 
 def doubt(company: str, question: str, answer: str, shown: list[str], llm: LLMClient) -> str:

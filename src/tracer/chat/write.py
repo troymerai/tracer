@@ -18,25 +18,29 @@ _NONE = re.compile(r"없|않|아니|못|해당\s*사항|(?:=|\|)\s*-\s*(?:[;|]|$
 _ADDED_UP = re.compile(r"주요 제품|매출 및 수주|생산설비|직원 등의 현황")
 _TOTAL = re.compile(r"\s*\[\s*(?:합\s*계|총\s*계|총?\s*매출액?|계|영업수익|수익\(매출액\))\s*\]")
 _SENTENCES = re.compile(r"(?<=다\.)\s+")
+_CELL = re.compile(r"([^=;\n]*)=\s*([^;\n]+)")  # "제9기(2025년) = 7,318(7,318억 원)"
+_YEAR = re.compile(r"(20\d\d)\s*년")
+_BIG_NUMBER = re.compile(r"(?<![\d.,])(?:\d{1,3}(?:,\d{3})+|\d{3,})(?:\.\d+)?|(?<![\d.,])\d+\.\d+")
 _LINE = 300  # 공시에 적힌 줄을 그대로 보여 줄 때의 길이
 
 
 def write(
-    question: str, search: str, chunks: list[Chunk], llm: LLMClient, fiscal_month: int = 12, part: bool = False
+    question: str, search: str, chunks: list[Chunk], llm: LLMClient, fiscal_month: int = 12, part: bool = False,
+    asked_years: set[int] = frozenset(),
 ) -> tuple[str, list[Chunk]]:
     """(답, 근거로 쓴 구간). 답을 찾지 못했거나 믿을 수 없으면 빈 글을 준다.
 
     part는 "냉동 제품 매출"처럼 회사의 한 부분을 묻는 질문이다. 합계 줄로 답하지 못하게 한다.
     """
     for start in range(0, len(chunks), READ):
-        text, used = _write(question, search, chunks[start : start + READ], llm, fiscal_month, part)
+        text, used = _write(question, search, chunks[start : start + READ], llm, fiscal_month, part, asked_years)
         if text:
             return text, used
     return "", []
 
 
 def _write(
-    question: str, search: str, chunks: list[Chunk], llm: LLMClient, fiscal_month: int, part: bool
+    question: str, search: str, chunks: list[Chunk], llm: LLMClient, fiscal_month: int, part: bool, asked_years: set[int]
 ) -> tuple[str, list[Chunk]]:
     # "억 원"을 붙이면 표의 금액 옆에 억 원으로 푼 값이 함께 나온다.
     shown = [as_shown(c, question, search, fiscal_month) for c in chunks]
@@ -71,6 +75,11 @@ def _write(
                 f"answer의 숫자나 금액이 근거와 다름: {', '.join(made)}. "
                 "근거에 적힌 글자를 그대로 옮긴다. 괄호 안에 억 원으로 푼 값이 있으면 그 값을 쓴다"
             )
+        if years := other_years(answer.answer, asked_years, shown):
+            return (
+                f"질문은 {_years(asked_years)} 값을 묻는데 answer의 숫자는 {_years(years)} 칸에 적힌 값임. "
+                "때가 맞는 칸의 값을 쓴다. 그 칸이 없으면 found를 없음으로 둔다"
+            )
         return ""
 
     evidence = "\n\n".join(f"[E{i}] {text}" for i, text in enumerate(shown, 1))
@@ -88,6 +97,21 @@ def _write(
     text = trusted(answer.answer)[0]
     used = all_sources(text, question, units, [int(e[1:]) - 1 for e in dict.fromkeys(answer.evidence)])
     return neat(text), [chunks[i] for i in used]
+
+
+def other_years(answer: str, asked: set[int], shown: list[str]) -> set[int]:
+    """답의 숫자가 모두 묻지 않은 해의 칸에서 나왔으면 그 해들. 답에 그 해를 밝혔으면 넘긴다."""
+    seen: set[int] = set()
+    for number in _BIG_NUMBER.findall(_YEAR.sub(" ", answer)) if asked else ():
+        for text in shown:
+            for head, value in _CELL.findall(text):
+                if number in _BIG_NUMBER.findall(value):
+                    seen |= {int(y) for y in _YEAR.findall(head)}
+    return set() if seen & asked or any(str(y) in answer for y in seen) else seen
+
+
+def _years(years: set[int]) -> str:
+    return ", ".join(f"{y}년" for y in sorted(years))
 
 
 def all_sources(answer: str, question: str, shown: list[tuple[str, str | None]], used: list[int]) -> list[int]:

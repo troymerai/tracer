@@ -8,7 +8,7 @@ import re
 from dataclasses import dataclass
 from decimal import Decimal
 
-from tracer.chat.question import OPEN, unknown_words
+from tracer.chat.question import BEFORE, MOVED, OPEN, SAME_TIME, period_said, unknown_words
 from tracer.facts.accounts import find_account
 from tracer.facts.calc import RATIOS, Answer, Calculator, NotFound, Period, change, parse_period
 from tracer.facts.compare import won
@@ -33,7 +33,11 @@ _BEST = re.compile(
     r"(?:\s*(?:(?:[연년]도|해|때|분기)(?!별)[는은가]?|언제|나온|난|올린|번))*"
 )
 _WORDS = re.compile(r"각각|지난|변화|변동|계속|꾸준히|과거|직전|이후|부터|성장|실적|기록")
-_GROWN = re.compile(r"증가|성장|상승|감소|하락|증감|늘|줄|커졌|올랐|떨어졌|전년|연평균")
+_GROWN = re.compile(rf"증가|성장|상승|감소|하락|증감|{MOVED}|커졌|올랐|떨어졌|전년|연평균")
+_RESULTS = re.compile(r"(?:영업\s*|경영\s*)?(?:실적|성적)|얼마나?\s*(?:를\s*)?벌(?:었|어)[가-힣]*")
+RESULTS = ("매출액", "영업이익", "당기순이익")  # "3분기 실적은?"에 답하는 항목
+_EACH = re.compile(r"각각|각자|따로|모두|둘\s*다")
+_COMPARED = re.compile(r"대비|비해|비중|비율|나누|나눈|빼|뺀|더하|더한|합")  # 두 항목으로 계산해야 하는 말
 _THROUGH = re.compile(r"\s*(?:말\s*)?(?:부터|에서|[~∼-])\s*")
 _SINCE = re.compile(r"\s*(?:말\s*)?(?:부터|이후)")
 _THAN = re.compile(r"\s*(?:말\s*)?(?:보다|대비|에\s*비해|과\s*비교해|와\s*비교해)")
@@ -145,6 +149,38 @@ def read_several(
             return None
         top = "down"
     return Asked(items, tuple(periods), growth, versus, basis and basis.group(), top)
+
+
+def read_together(question: str, text: str, before: Period | None, latest: Period) -> Asked | None:
+    """"매출이랑 영업이익은?", "최근 실적 알려줘"처럼 한 때의 여러 항목을 묻는 말. question은 "작년"을 바꾸기 전의 글이다."""
+    tokens = scan(text)
+    if several(text) or any(t.kind == "항목" and t.match.group("short") for t in tokens):
+        return None
+    items = tuple(dict.fromkeys(item_name(t.match.group("item")) for t in tokens if t.kind == "항목"))
+    results = _RESULTS.search(text)
+    times = [t for t in tokens if t.kind == "때"]
+    if len(times) > 1 or len(items) < 2 and (items or not results):
+        return None
+    if {t.kind for t in tokens} - {"항목", "때", "전년", "증가율", "늘", "줄", "기준", "누적"}:
+        return None
+    same_time = SAME_TIME.search(BEFORE.sub(" ", question))
+    rest = _EACH.sub(" ", text)
+    if OPEN.search(rest) or STOP.search(rest) or _COMPARED.search(rest) or same_time and times:
+        return None
+    known = [(t.start, t.end) for t in tokens] + [m.span() for p in (_RESULTS, _EACH) for m in p.finditer(text)]
+    if unknown_words(text, known):
+        return None
+    base = latest if "최근" in text or not before else before
+    period = period_said(times[0].match, before, latest, True) if times else base
+    if period is None:
+        return None
+    if same_time:
+        period = Period(period.year - 1, period.quarter, period.cumulative)
+    if "누적" in text:
+        period = Period(period.year, period.quarter, True)
+    basis = re.search(r"연결|별도", text)
+    growth = bool(BEFORE.search(question) or _GROWN.search(text))
+    return Asked(items or RESULTS, (period,), growth, basis=basis and basis.group())
 
 
 def _count(found: re.Match | None) -> int | None:
@@ -314,7 +350,7 @@ def _code(item: str) -> str:
 # ---------- 글로 적기 ----------
 
 
-def _when(answer: Answer) -> str:
+def when(answer: Answer) -> str:
     if answer.facts and all(f.period_type == "기준일" for f in answer.facts):
         return f"{answer.period} 말" if answer.period.quarter == 4 else f"{answer.period.year}년 {answer.period.quarter}분기 말"
     return str(answer.period)
@@ -343,18 +379,18 @@ def sentence(asked: Asked, item: str, basis: str, rows: list[Row]) -> str:
         old, new = rows
         moved = change(new.answer, old.answer, ())
         said = f"{moved.status}입니다" if moved.status else f"{abs(moved.value):,.1f}% {'늘었습니다' if moved.value >= 0 else '줄었습니다'}"
-        return f"{_when(new.answer)} {with_topic(topic)} {_when(old.answer)}보다 {said}."
+        return f"{when(new.answer)} {with_topic(topic)} {when(old.answer)}보다 {said}."
     if asked.best and (rated := [r for r in rows if _size(asked, item, r) is not None]):
         top = (max if asked.best == "up" else min)(rated, key=lambda r: _size(asked, item, r))
         by_growth = asked.growth and item not in RATIOS
         what = f"{topic} 증가율" if by_growth else topic
         said = said_change(top).removeprefix("+") if by_growth else said_value(top.answer)
-        return f"{with_topic(what)} {_when(top.answer)}에 가장 {'높았' if asked.best == 'up' else '낮았'}습니다. {said}입니다."
+        return f"{with_topic(what)} {when(top.answer)}에 가장 {'높았' if asked.best == 'up' else '낮았'}습니다. {said}입니다."
     if asked.growth and item not in RATIOS and any(r.change for r in rows):
-        parts = [f"{_when(r.answer)} {said_change(r).removeprefix('+')}" for r in rows if r.change]
+        parts = [f"{when(r.answer)} {said_change(r).removeprefix('+')}" for r in rows if r.change]
         return f"{topic}의 전년 대비 증가율은 {', '.join(parts)}입니다."
     shown = rows if len(rows) <= 6 else [rows[0], rows[-1]]
-    return f"{with_topic(topic)} {', '.join(f'{_when(r.answer)} {said_value(r.answer)}' for r in shown)}입니다."
+    return f"{with_topic(topic)} {', '.join(f'{when(r.answer)} {said_value(r.answer)}' for r in shown)}입니다."
 
 
 def _size(asked: Asked, item: str, row: Row) -> Decimal | int | None:
@@ -367,6 +403,12 @@ def with_topic(word: str) -> str:
     """받침에 맞춰 은/는을 붙인다."""
     code = ord(word[-1]) - 0xAC00
     return word + ("은" if 0 <= code < 11172 and code % 28 else "는")
+
+
+def with_to(word: str) -> str:
+    """받침에 맞춰 로/으로를 붙인다."""
+    code = ord(word[-1]) - 0xAC00
+    return word + ("으로" if 0 <= code < 11172 and code % 28 not in (0, 8) else "로")
 
 
 def overall(asked: Asked, rows: list[Row], item: str) -> tuple[str, str]:
@@ -383,15 +425,15 @@ def overall(asked: Asked, rows: list[Row], item: str) -> tuple[str, str]:
     each = (float(last.value) / float(first.value)) ** (1 / years) * 100 - 100
     moved = f"{abs(grown):,.1f}% {'늘었고' if grown >= 0 else '줄었고'}"
     return (
-        f"{_when(first)}부터 {_when(last)}까지 {moved}, 연평균 증가율은 {each:,.1f}%입니다.",
+        f"{when(first)}부터 {when(last)}까지 {moved}, 연평균 증가율은 {each:,.1f}%입니다.",
         f"연평균: ({last.value:,} / {first.value:,}) ^ (1/{years}) - 1",
     )
 
 
 def table(asked: Asked, item: str, rows: list[Row]) -> list[list[str]]:
     if asked.versus:
-        return [["", item], *([_when(r.answer), said_value(r.answer)] for r in rows)]
-    return [["", item, "전년 대비"], *([_when(r.answer), said_value(r.answer), said_change(r) or "-"] for r in rows)]
+        return [["", item], *([when(r.answer), said_value(r.answer)] for r in rows)]
+    return [["", item, "전년 대비"], *([when(r.answer), said_value(r.answer), said_change(r) or "-"] for r in rows)]
 
 
 def codes(periods: tuple[Period, ...]) -> str:

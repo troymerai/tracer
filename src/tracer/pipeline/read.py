@@ -50,10 +50,20 @@ LABELS = sorted(
         for label in account.labels
         if label not in ("수익", "수익(매출액)")
     }
-    | set(RATIOS) | {"매출영업이익률", "당기순이익률"},
+    | set(RATIOS) | {"매출영업이익률", "당기순이익률", "총이익률"},
     key=len,
     reverse=True,
 )
+# "매출 총이익"처럼 띄어 써도 한 이름으로 읽는다. 읽지 못하면 앞의 "매출"만 보고 다른 값을 준다.
+# "영업 적자"는 이름이 아니라 적자라는 말로 따로 읽는다
+_WORD_IN_LABEL = re.compile(r"매출액|매출|영업|당기|총계|총|순|부채|자산|자본|자기|원가율|원가|판매비|판매|관리비|일반|이익률|이익|손실|손익|수익|비율|와|및")
+
+
+def _spaced(label: str) -> str:
+    words = _WORD_IN_LABEL.findall(label)
+    return r"\s*".join(words) if "".join(words) == label else re.escape(label)
+
+
 _YEAR = r"(?:19|20)\d{2}\s*년도?"
 _SPAN = r"\d{1,2}\s*월?\s*[~∼-]\s*(?:(?:19|20)\d{2}\s*년\s*)?\d{1,2}\s*월"
 PERIOD = (
@@ -72,8 +82,8 @@ _NUMBER = (
     r"(?:\s*(?:가량|쯤)|(?P<band>대)(?=[를을가의로에이은는다였,.\s]|$))?"
 )
 _PATTERNS = [
-    ("항목", rf"(?<![가-힣])(?:연결|별도|누적|총)?\s?(?P<item>{'|'.join(map(re.escape, LABELS))})"
-             r"(?!채권|처|원가|총|할인|구조|금|잉여|조정|시장|적정|유동화|운용|가치|률|액|총계)"
+    ("항목", rf"(?<![가-힣])(?:연결|별도|누적|총)?\s?(?P<item>{'|'.join(map(_spaced, LABELS))})"
+             r"(?!\s*총\s*(?:이익|손[실익])|\s*이익률|채권|처|원가|총|할인|구조|금|잉여|조정|시장|적정|유동화|운용|가치|률|율|액|총계)"
              r"|(?<![가-힣])(?:연결|별도)?\s?(?P<short>영업|당기순|순)(?=\s?(?:흑자|적자))"),
     ("숫자", _NUMBER),
     ("배수", r"(?P<times>두|세|네|다섯|여섯|일곱|여덟|아홉|열|\d+(?:\.\d+)?)\s*배(?=[를가로에다였쯤 ]|\s*(?:넘|이상|수준|늘))(?!\s*(?:당|출))"),
@@ -428,6 +438,9 @@ def find_periods(text: str, fiscal_month: int) -> list[Said]:
 
 
 def item_name(label: str) -> str:
+    label = re.sub(r"\s", "", label)
+    if label == "총이익률":
+        return "매출총이익률"
     if label in ("매출영업이익률", "당기순이익률"):
         return "영업이익률" if "영업" in label else "순이익률"
     account = find_account(label)

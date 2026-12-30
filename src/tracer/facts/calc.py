@@ -30,6 +30,8 @@ class NotFound(LookupError):
 
 
 RATIOS = {
+    "매출원가율": ("cost_of_sales", "revenue"),
+    "매출총이익률": ("gross_profit", "revenue"),
     "영업이익률": ("operating_income", "revenue"),
     "순이익률": ("net_income", "revenue"),
     "부채비율": ("liabilities", "equity"),
@@ -103,6 +105,11 @@ class Answer:
     def evidence(self) -> tuple[str, ...]:
         """이 값이 적힌 원문의 칸."""
         return tuple(f.span_id for f in self.facts if f.span_id)
+
+
+def _unit(value: int) -> int:
+    """백만 원이나 천 원으로 적은 값이면 그 단위. 원까지 적던 회사가 단위를 바꾼 것은 고쳐 실은 것이 아니다."""
+    return next((unit for unit in (1_000_000, 1_000) if value and value % unit == 0), 1)
 
 
 class Calculator:
@@ -251,7 +258,7 @@ class Calculator:
             if original is None:
                 raise NotFound(f"{before_period} {now.name} 값이 없습니다.")
             before = original
-        elif original and original.value != before.value:
+        elif original and abs(original.value - before.value) >= _unit(before.value):
             notes += (
                 f"전년 값이 이번 보고서에는 {before.value:,}원, "
                 f"전년 보고서에는 {original.value:,}원으로 다릅니다",
