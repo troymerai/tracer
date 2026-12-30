@@ -9,6 +9,7 @@ from dataclasses import dataclass, replace
 from decimal import Decimal
 
 from tracer.dart_core.versions import fiscal_end, fiscal_quarter
+from tracer.drafts.names import name_places
 from tracer.drafts.sentences import shared_kiwi
 from tracer.facts.accounts import ACCOUNTS, find_account
 from tracer.facts.calc import RATIOS, Period
@@ -42,7 +43,7 @@ class _Token:
     match: re.Match
 
 
-_LABELS = sorted(
+LABELS = sorted(
     {
         label
         for account in ACCOUNTS.values()
@@ -55,7 +56,7 @@ _LABELS = sorted(
 )
 _YEAR = r"(?:19|20)\d{2}\s*년도?"
 _SPAN = r"\d{1,2}\s*월?\s*[~∼-]\s*(?:(?:19|20)\d{2}\s*년\s*)?\d{1,2}\s*월"
-_PERIOD = (
+PERIOD = (
     rf"(?:(?P<year>(?:19|20)\d{{2}})\s*년도?(?:\s*(?:사업|회계)\s*연도)?(?:\s*(?:한\s*해|연간))?\s*)?"
     rf"(?:(?P<quarter>[1-4])\s*분기|(?P<half>[상하])\s*반기|(?P<first>\d{{1,2}})\s*월?\s*[~∼-]\s*(?P<last>\d{{1,2}})\s*월"
     rf"|(?P<month>\d{{1,2}})\s*월(?=\s*말)|(?P<none>))"
@@ -71,14 +72,14 @@ _NUMBER = (
     r"(?:\s*(?:가량|쯤)|(?P<band>대)(?=[를을가의로에이은는다였,.\s]|$))?"
 )
 _PATTERNS = [
-    ("항목", rf"(?<![가-힣])(?:연결|별도|누적|총)?\s?(?P<item>{'|'.join(map(re.escape, _LABELS))})"
+    ("항목", rf"(?<![가-힣])(?:연결|별도|누적|총)?\s?(?P<item>{'|'.join(map(re.escape, LABELS))})"
              r"(?!채권|처|원가|총|할인|구조|금|잉여|조정|시장|적정|유동화|운용|가치|률|액|총계)"
              r"|(?<![가-힣])(?:연결|별도)?\s?(?P<short>영업|당기순|순)(?=\s?(?:흑자|적자))"),
     ("숫자", _NUMBER),
     ("배수", r"(?P<times>두|세|네|다섯|여섯|일곱|여덟|아홉|열|\d+(?:\.\d+)?)\s*배(?=[를가로에다였쯤 ]|\s*(?:넘|이상|수준|늘))(?!\s*(?:당|출))"),
     ("몇분의일", r"(?P<of>\d+)\s*분의\s*(?P<part>\d+)(?=[로에이다은밖\s])"),
     ("절반", r"절반(?!씩)"),
-    ("때", _PERIOD),
+    ("때", PERIOD),
     ("전분기", r"(?:직전|전)\s*분기"),
     ("전년", _AGO),
     ("증가율", r"(?P<word>증가|성장|상승|감소|하락)율"),
@@ -94,7 +95,7 @@ _PATTERNS = [
     ("누적", r"누적"),
 ]
 _SCAN = [(kind, re.compile(pattern)) for kind, pattern in _PATTERNS]
-_LOSS = re.compile(r"손실|적자")
+LOSS = re.compile(r"손실|적자")
 _EARNED = re.compile(r"\s*을\s*(?:냈|내[고며]|거[뒀두둔]|올[렸리린]|남[겼기긴]|기록|달성)")  # "영업이익을 냈다"
 _THAN = re.compile(r"\s*(?:보다|대비|에\s*비해|[와과]\s*비교해|에\s*견줘)")
 _FROM = re.compile(r"\s*에서")
@@ -118,9 +119,7 @@ def read_numbers(text: str, names: tuple[str, ...], fiscal_month: int) -> list[N
     tokens = scan(text)
     if not any(t.kind == "항목" for t in tokens):
         return None
-    known = [(t.start, t.end) for t in tokens]
-    for name in names:
-        known += [m.span() for m in re.finditer(re.escape(name), text)]
+    known = [(t.start, t.end) for t in tokens] + name_places(text, names)
     morphemes = [
         m for m in shared_kiwi().tokenize(text)
         if not any(start < m.start + m.len and m.start < end for start, end in known)
@@ -217,7 +216,7 @@ def _clause(
         return []
     cumulative = "누적" in words
     if now:
-        period = _period(now[0].match, fiscal_month, balance, None)
+        period = period_of(now[0].match, fiscal_month, balance, None)
         if period is None:
             return []
         if cumulative and not balance:
@@ -227,7 +226,7 @@ def _clause(
         kind = past[0].kind
         against = {"전년": YEAR_AGO, "전분기": QUARTER_AGO}.get(kind)
         if kind == "때":
-            against = _period(past[0].match, fiscal_month, balance, period)
+            against = period_of(past[0].match, fiscal_month, balance, period)
             if against is None:
                 return []
             if period and not balance and against.quarter == period.quarter:
@@ -247,7 +246,7 @@ def _clause(
         return []  # "영업적자가 줄었다"는 손실의 크기를 말한다
     up = ups != {"줄"}
     quote = words.strip().rstrip(".").strip()
-    common = {"quote": quote, "item": item, "basis": basis, "loss": bool(_LOSS.search(label))}
+    common = {"quote": quote, "item": item, "basis": basis, "loss": bool(LOSS.search(label))}
 
     old = [n for n in numbers if before(n)]
     new = [n for n in numbers if n not in old]
@@ -409,7 +408,7 @@ _COMPARED = re.compile(
 def find_periods(text: str, fiscal_month: int) -> list[Said]:
     """이 글이 말하는 때. 견주려고 꺼낸 때는 뺀다."""
     found = []
-    for match in re.finditer(rf"(?<!\d)(?:{_PERIOD})(?:\s*누적)?", text):
+    for match in re.finditer(rf"(?<!\d)(?:{PERIOD})(?:\s*누적)?", text):
         if not match.group("year") or _COMPARED.match(text, match.end()):
             continue
         words, after = match.group().strip(), text[match.end():]
@@ -420,7 +419,7 @@ def find_periods(text: str, fiscal_month: int) -> list[Said]:
             kind = "일" if re.match(r"\s*(?:\d{1,2}\s*월|들어|초|중)", after) else "해"
             period = Period(year, 4, True) if kind == "해" else None
         else:
-            period = _period(match, fiscal_month, False, None)
+            period = period_of(match, fiscal_month, False, None)
             if period and words.endswith("누적"):
                 period = replace(period, cumulative=True)
             kind = "누적" if not period or period.cumulative else "분기"
@@ -443,8 +442,8 @@ def _resolve(against: Period | str, period: Period | None) -> Period | None:
     return period.quarter_before()
 
 
-def _period(
-    match: re.Match, fiscal_month: int, balance: bool, main: Period | None
+def period_of(
+    match: re.Match, fiscal_month: int, balance: bool = False, main: Period | None = None
 ) -> Period | None:
     """때를 사업연도의 분기로 바꾼다. 분기로 나눌 수 없는 때면 None."""
     found = match.groupdict()

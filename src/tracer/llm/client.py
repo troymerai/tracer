@@ -18,6 +18,7 @@ PROMPTS = Path(__file__).with_name("prompts")
 MAX_OUTPUT_TOKENS = 4000
 SAMPLE_TEMPERATURE = 0.3  # 같은 것을 여러 번 물을 때만 쓴다
 THINK_TOKENS = 1500  # 로컬 모델이 답하기 전에 생각하는 길이
+MAX_LATE = 5  # 이만큼 이어서 늦으면 서버가 멈춘 것으로 보고 그만 부른다
 
 # 100만 토큰당 달러 (입력, 출력). 2026-12-25에 OpenAI 가격표에서 확인했다.
 PRICES = {
@@ -31,6 +32,10 @@ T = TypeVar("T", bound=BaseModel)
 
 class LLMError(Exception):
     """이 요청만 실패했다. 다른 문장은 계속 처리할 수 있다."""
+
+
+class LLMTimeout(LLMError):
+    """답이 너무 늦다. 이어서 여러 번 늦으면 연결 문제로 본다."""
 
 
 class LLMUnavailable(Exception):
@@ -63,8 +68,9 @@ class OpenAIBackend:
         self._client = openai.OpenAI(
             api_key=api_key,
             base_url=base_url,
-            timeout=openai.Timeout(120, connect=5 if local else 15),
-            max_retries=2,
+            # 로컬 모델은 여러 문장을 함께 풀 때 차례가 늦게 온다
+            timeout=openai.Timeout(300 if local else 120, connect=15),
+            max_retries=1 if local else 2,
             # 로컬 요청은 프록시나 다른 주소를 거쳐 밖으로 나가지 않게 한다.
             http_client=openai.DefaultHttpxClient(trust_env=False, follow_redirects=False)
             if local
@@ -77,7 +83,7 @@ class OpenAIBackend:
     def check(self) -> None:
         """서버가 켜져 있고 그 모델을 올려 두었는지 본다. 초안은 보내지 않는다."""
         try:
-            names = [m.id for m in self._client.with_options(max_retries=0, timeout=5).models.list()]
+            names = [m.id for m in self._client.with_options(max_retries=1, timeout=10).models.list()]
         except self._openai.APIError:
             raise LLMUnavailable(
                 f"로컬 모델 서버({self._client.base_url})에 연결할 수 없습니다. "
@@ -92,9 +98,10 @@ class OpenAIBackend:
         self, system: str, user: str, name: str, schema: dict, sample: int = 0, think: bool = False
     ) -> Reply:
         api, client, limit = self._openai, self._client, MAX_OUTPUT_TOKENS
-        varied = {"temperature": SAMPLE_TEMPERATURE, "seed": sample} if sample else {}
+        # OpenAI의 생각하는 모델은 temperature를 받지 않고, 같은 것을 물어도 답이 조금씩 다르다
+        varied = {"temperature": SAMPLE_TEMPERATURE, "seed": sample} if sample and self.local else {}
         if think and self.local:
-            client, limit = client.with_options(timeout=600), MAX_OUTPUT_TOKENS + THINK_TOKENS
+            client, limit = client.with_options(timeout=api.Timeout(600, connect=15)), MAX_OUTPUT_TOKENS + THINK_TOKENS
             varied["extra_body"] = {
                 "chat_template_kwargs": {"enable_thinking": True},
                 "thinking_token_budget": THINK_TOKENS,
@@ -115,9 +122,16 @@ class OpenAIBackend:
             )
         except api.BadRequestError as error:
             raise LLMError(f"모델이 요청을 거절함 ({error.code})") from None
+        except api.APITimeoutError:
+            raise LLMTimeout("모델의 답이 너무 늦어 멈춤") from None
         except api.APIError as error:
             # 원래 문구에는 키 일부가 들어 있을 수 있어 종류만 남긴다.
-            raise LLMUnavailable(f"모델에 연결할 수 없음 ({type(error).__name__})") from None
+            why = f"({type(error).__name__})"
+            if isinstance(error, api.AuthenticationError) and not self.local:
+                why = "(OpenAI 키가 맞지 않습니다. .env의 OPENAI_API_KEY를 확인해 주세요)"
+            elif error.code == "insufficient_quota":
+                why = "(OpenAI 잔액이나 한도가 모자랍니다)"
+            raise LLMUnavailable(f"모델에 연결할 수 없음 {why}") from None
         usage = response.usage
         return Reply(
             response.choices[0].message.content or "",
@@ -148,6 +162,7 @@ class LLMClient:
     cache_dir: Path | None = None
     usage: Usage = field(default_factory=Usage)
     _memory: dict[str, str] = field(default_factory=dict)
+    _late: int = 0  # 이어서 늦은 수
     _lock: Lock = field(default_factory=Lock)  # 여러 문장이 함께 물어도 센 수가 맞게 한다
 
     def ask(
@@ -202,8 +217,16 @@ class LLMClient:
         more = {"sample": sample} if sample else {}
         if think:
             more["think"] = True
-        reply = self.backend.complete(system, user, name, schema, **more)
+        try:
+            reply = self.backend.complete(system, user, name, schema, **more)
+        except LLMTimeout:
+            with self._lock:
+                self._late += 1
+                if self._late >= MAX_LATE:
+                    raise LLMUnavailable(f"모델이 {self._late}번 이어서 답하지 않음") from None
+            raise
         with self._lock:
+            self._late = 0
             self.usage.input_tokens += reply.input_tokens
             self.usage.output_tokens += reply.output_tokens
         return reply.text

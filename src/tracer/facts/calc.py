@@ -99,6 +99,11 @@ class Answer:
             parts.append(self.status)
         return ", ".join(parts)
 
+    @property
+    def evidence(self) -> tuple[str, ...]:
+        """이 값이 적힌 원문의 칸."""
+        return tuple(f.span_id for f in self.facts if f.span_id)
+
 
 class Calculator:
     def __init__(self, repo: Repo, corp_code: str, as_of: str):
@@ -115,6 +120,13 @@ class Calculator:
         """보고서명에 적힌 달(2026.09)에 끝나는 기간. 사업보고서면 한 해 전체다."""
         year, quarter = fiscal_quarter(*map(int, text.split(".")), self.fiscal_month)
         return Period(year, quarter, quarter == 4)
+
+    def last_period(self) -> Period | None:
+        """작성일까지 나온 마지막 정기보고서의 기간. 이보다 뒤의 숫자는 전망이다."""
+        repo = self.repo
+        code = next((c for c in repo.stock_codes() if repo.corp_code(c) == self.corp_code), "") if repo else ""
+        last = repo.latest_period(code, self.as_of) if code else None
+        return self.period_ending(last) if last else None
 
     def basis(self, period: Period, stated: str | None = None) -> tuple[str, tuple[str, ...]]:
         """연결(CFS)로 볼지 별도(OFS)로 볼지와, 적혀 있지 않아 짐작했을 때의 안내."""

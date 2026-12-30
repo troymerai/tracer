@@ -16,6 +16,7 @@ async function api(path, options = {}) {
     throw new Error('Tracer가 꺼져 있습니다. 명령 창에서 다시 켜 주세요.');
   }
   const body = await response.json().catch(() => ({}));
+  if (response.status >= 500 && !body.detail) throw new Error('Tracer에서 문제가 생겼습니다. 명령 창에 나온 내용을 알려 주세요.');
   if (!response.ok) {
     throw new Error(typeof body.detail === 'string' ? body.detail : '입력한 내용을 확인해 주세요.');
   }
@@ -130,25 +131,81 @@ async function takeFile(file) {
     return fail(`${file.name}: 읽을 수 없는 형식입니다. docx, hwp, hwpx, pdf, txt 파일을 골라 주세요.`);
   }
   if (file.size > 10 * 1024 * 1024) return fail('파일이 10MB를 넘습니다.');
+  $('fi').textContent = `${file.name}을 읽는 중입니다. 사진으로 붙은 표가 있으면 조금 더 걸립니다`;
+  $('pickf').disabled = true;
   try {
-    const { text } = await api('/api/drafts/extract', {
+    const { text, ...rest } = await api('/api/drafts/extract', {
       method: 'POST',
       headers: { 'Content-Type': 'application/octet-stream', 'X-File-Name': encodeURIComponent(file.name) },
       body: file,
     });
     $('txt').value = text;
+    parts = rest;
+    drawParts();
     $('fn').textContent = file.name;
     $('fi').textContent = '아래에서 꺼낸 글을 확인하고, 깨진 곳이 있으면 고쳐 주세요';
     $('txt-label').textContent = '파일에서 꺼낸 글';
     $('pickf').textContent = '다른 파일';
   } catch (error) {
+    $('fi').textContent = KINDS;
     fail(`${file.name}: ${error.message}`);
+  } finally {
+    $('pickf').disabled = false;
   }
+}
+const KINDS = 'PDF, Word(docx), 한글(hwp, hwpx), 텍스트(txt). 표와 그래프가 있으면 PDF로 저장해서 올려 주세요';
+const NOTHING = { notes: [], tables: [], charts: [] };
+let parts = NOTHING; // 파일에서 읽은 표와 그래프. 대조를 시작할 때 글과 함께 보낸다
+function drawParts() {
+  const box = [];
+  const { tables, charts, notes } = parts;
+  const found = [tables.length && `표 ${tables.length}개`, charts.length && `그래프 ${charts.length}개`].filter(Boolean);
+  if (found.length) {
+    box.push(make('p', '', `${found.join(', ')}를 함께 읽었습니다. 위의 글에서 "[표 1]" 같은 줄을 지우면 그 표는 대조하지 않습니다.`));
+  }
+  for (const note of notes) box.push(make('p', 'note', note));
+  tables.forEach((table, i) => { if (table.photo) box.push(photoBox(table, i)); });
+  $('parts').replaceChildren(...box);
+  $('parts').hidden = !box.length;
+}
+// 사진에서 읽은 표. 잘못 읽었을 수 있어 사람이 사진과 견준 뒤에만 대조한다.
+function photoBox(table, i) {
+  const box = make('div', 'photo');
+  box.append(make('b', '', `표 ${i + 1}. ${table.title}`), make('p', '', '사진에서 읽은 표입니다. 숫자를 견주어 보고 틀린 칸은 눌러서 고쳐 주세요.'));
+  const picture = make('img');
+  picture.src = table.photo;
+  picture.alt = '초안에 붙은 사진';
+  const wrap = make('div', 'tw'), grid = make('table');
+  const cell = (tag, text, save) => {
+    const c = make(tag, '', text);
+    if (save) {
+      c.contentEditable = 'plaintext-only';
+      c.oninput = () => { save(c.textContent.trim()); check.checked = table.confirmed = false; };
+    }
+    return c;
+  };
+  const head = make('tr');
+  head.append(cell('th', table.unit), ...table.head.map((h, k) => cell('th', h, text => { table.head[k] = text; })));
+  grid.append(head, ...table.rows.map(row => {
+    const line = make('tr');
+    line.append(cell('th', row.label, text => { row.label = text; }), ...row.cells.map((t, k) => cell('td', t, text => { row.cells[k] = text; })));
+    return line;
+  }));
+  wrap.append(grid);
+  const label = make('label', 'check'), check = make('input');
+  check.type = 'checkbox';
+  check.checked = table.confirmed = Boolean(table.confirmed);
+  check.onchange = () => { table.confirmed = check.checked; };
+  label.append(check, ' 사진과 같습니다. 이 표도 대조합니다');
+  box.append(picture, wrap, label);
+  return box;
 }
 function resetStart() {
   $('txt').value = '';
+  parts = NOTHING;
+  drawParts();
   $('fn').textContent = '파일을 여기에 끌어다 놓으세요';
-  $('fi').textContent = 'Word(docx), 한글(hwp, hwpx), PDF, 텍스트(txt)';
+  $('fi').textContent = KINDS;
   $('txt-label').textContent = '또는 초안 붙여넣기';
   $('pickf').textContent = '파일 고르기';
 }
@@ -161,6 +218,7 @@ async function run() {
   try {
     job = (await post('/api/verifications', {
       company: company.code, as_of: $('day').value, model: $('model').value, text: $('txt').value,
+      tables: parts.tables.map(t => ({ ...t, photo: t.photo ? '사진' : '' })), charts: parts.charts,
     })).id;
   } catch (error) {
     return fail(error.message);
@@ -227,7 +285,8 @@ const nextOne = () => {
 };
 const now = piece => (piece.done === 'del' ? '' : piece.edited ?? piece.text);
 const withSource = text => text.replace(/([.!?]?)(\s*)$/, '(회사 설명)$1$2');
-const DONE = { fix: '고쳤습니다', source: '출처를 달았습니다', edit: '고쳤습니다', del: '문장을 뺐습니다', keep: '그대로 두었습니다' };
+const CALM = ['공시와 일치', '의견', '확인 대상 아님'];
+const DONE = { fix: '고쳤습니다', source: '출처를 달았습니다', edit: '고쳤습니다', del: '문장을 뺐습니다', keep: '그대로 두었습니다', seen: '확인했습니다' };
 
 function sentence(i) {
   const piece = result.pieces[i];
@@ -257,7 +316,7 @@ function sentence(i) {
 }
 function claimBox(claim) {
   const box = make('div', 'claim');
-  const calm = ['공시와 일치', '의견'].includes(claim.verdict);
+  const calm = CALM.includes(claim.verdict);
   box.append(make('p', `k${calm ? ' calm' : ''}`, claim.verdict), make('p', 'h', claim.headline));
   if (claim.draft && !calm) {
     const list = make('dl');
@@ -269,6 +328,74 @@ function claimBox(claim) {
   if (claim.formula) box.append(make('p', 'c', claim.formula));
   for (const note of claim.notes) box.append(make('p', 'c', note));
   for (const source of claim.sources) box.append(sourceButton(source));
+  if (claim.places.length) box.append(make('p', 'c', '직접 확인할 곳'), ...claim.places.map(sourceButton));
+  return box;
+}
+
+/* ---------- 표와 그래프 ---------- */
+const TONE = { 다름: 'bad', '확실하지 않음': 'maybe', 같음: 'same' };
+function partTable(rows, corner, headCells) {
+  const wrap = make('div', 'tw'), table = make('table'), first = make('tr');
+  first.append(make('th', '', corner), ...headCells.map(h => make('th', '', h)));
+  table.append(first, ...rows);
+  wrap.append(table);
+  return wrap;
+}
+function partBox(i) {
+  const piece = result.pieces[i];
+  const box = make('details', `part${i === cur ? ' on' : ''}`);
+  box.open = piece.open ?? piece.check;
+  box.ontoggle = () => { piece.open = box.open; };
+  const title = make('summary', '', `${piece.title} (${piece.page}쪽)`);
+  if (piece.check) {
+    title.append(make('sup', '', order(i)));
+  }
+  box.append(title);
+  if (piece.kind === 'table') {
+    let group = '';
+    const rows = piece.rows.flatMap(row => {
+      const line = make('tr'), out = [];
+      if (row.group && row.group !== group) {
+        const name = make('th', 'group', row.group), above = make('tr');
+        name.colSpan = piece.head.length + 1;
+        above.append(name);
+        out.push(above);
+      }
+      group = row.group;
+      const label = make('th', '', row.label);
+      label.style.paddingLeft = `${6 + 12 * Math.max(0, row.level)}px`;
+      line.append(label, ...row.cells.map(c => {
+        const cell = make('td', TONE[c.status] ?? '', c.text);
+        if (i === cur && c.claim === picked && piece.check) cell.classList.add('now');
+        if (c.claim !== null) {
+          cell.role = 'button';
+          cell.tabIndex = 0;
+          cell.dataset.i = i;
+          cell.dataset.claim = c.claim;
+          cell.title = c.status;
+        }
+        return cell;
+      }));
+      return [...out, line];
+    });
+    box.append(partTable(rows, piece.unit, piece.head));
+    if (piece.counts.length) box.append(make('p', 'c', piece.counts.map(c => `${c.name} ${c.count}`).join(', ')));
+  } else {
+    const facts = [
+      piece.units.length && `단위: ${piece.units.join(', ')}`, piece.scales.length && `축: ${piece.scales.join(', ')}`,
+      piece.legend.length && `범례: ${piece.legend.join(', ')}`,
+    ].filter(Boolean);
+    for (const fact of facts) box.append(make('p', 'c', fact));
+    if (piece.series.length) {
+      const rows = piece.series.map((s, k) => {
+        const line = make('tr');
+        line.append(make('th', '', s.name || `${k + 1}번째 값`), ...s.values.map(v => make('td', '', v === null ? '' : `약 ${v.toLocaleString()}`)));
+        return line;
+      });
+      box.append(partTable(rows, '', piece.ticks));
+    }
+  }
+  for (const note of piece.notes) box.append(make('p', 'c', note));
   return box;
 }
 function card() {
@@ -282,10 +409,14 @@ function card() {
     row.append(b);
   };
   if (cur < 0) {
-    const all = toCheck().map(i => result.pieces[i]);
+    const checked = toCheck().map(i => result.pieces[i]);
+    const all = checked.filter(isSentence), tables = checked.length - all.length;
     const kept = all.filter(p => p.done === 'keep').length;
     box.classList.add('calm');
     box.append(make('p', 'h', all.length ? '문장을 모두 확인했습니다' : '고칠 문장이 없습니다'));
+    if (tables) box.append(make('p', '', `숫자가 다르거나 확실하지 않은 표와 그래프 ${tables}개를 확인했습니다`));
+    const aside = result.pieces.filter(p => p.claims?.some(c => c.verdict === '확인 대상 아님')).length;
+    if (aside) box.append(make('p', '', `전망, 주가, 투자의견을 말한 문장 ${aside}개는 공시로 확인할 수 없어 대조하지 않았습니다`));
     if (all.length) box.append(make('p', '', `고친 문장 ${all.length - kept}개, 그대로 둔 문장 ${kept}개`));
     const cost = result.cost ? `, 약 $${result.cost}` : '';
     box.append(make('p', 'c', `${result.model}, 호출 ${result.calls}번${cost}`));
@@ -346,6 +477,17 @@ function card() {
     return box;
   }
   if (!piece.check) box.classList.add('calm');
+  if (!isSentence(piece)) {
+    piece.claims.forEach((claim, k) => {
+      const one = claimBox(claim);
+      if (k === picked) one.classList.add('now');
+      box.append(one);
+    });
+    if (piece.check) button('확인했습니다', () => { set('seen'); }, true);
+    else move();
+    box.append(row);
+    return box;
+  }
   if (piece.problem) {
     box.append(make('p', 'k', '대조하지 못함'), make('p', '', piece.problem));
   } else if (!piece.claims.length) {
@@ -369,7 +511,7 @@ function card() {
 }
 function drawNote() {
   const left = toCheck().filter(i => !result.pieces[i].done).length;
-  $('cnt').textContent = left ? `확인할 문장 ${left}개 남음` : '모두 확인함';
+  $('cnt').textContent = left ? `확인할 곳 ${left}개 남음` : '모두 확인함';
   $('nums').replaceChildren(...toCheck().map(i => {
     const b = make('button', `${i === cur ? 'on ' : ''}${result.pieces[i].done ? 'ok' : ''}`, order(i));
     b.setAttribute('aria-label', `${order(i)}번 문장`);
@@ -394,6 +536,12 @@ function drawNote() {
       inside.push(i);
       return line.append(sentence(i));
     }
+    if (piece.kind) {
+      close();
+      out.push(partBox(i));
+      if (i === cur) out.push(card());
+      return;
+    }
     piece.text.split('\n').forEach((text, k) => {
       if (k) close();
       if (text) line.append(text);
@@ -402,13 +550,21 @@ function drawNote() {
   close();
   $('note').replaceChildren(...out);
 }
-function pick(i) {
+let picked = 0; // 표에서 누른 칸
+function pick(i, claim = 0) {
   cur = i;
+  picked = claim;
   editing = false;
   const claims = result.pieces[i].claims;
-  const bad = claims.filter(c => !['공시와 일치', '의견'].includes(c.verdict));
-  shown.draft = [...bad, ...claims].flatMap(c => c.sources)[0] ?? null;
+  const bad = claims.filter(c => !CALM.includes(c.verdict));
+  const first = isSentence(result.pieces[i]) ? [...bad, ...claims] : claims.slice(claim);
+  shown.draft = first.flatMap(c => [...c.sources, ...c.places])[0] ?? null;
   draw();
+  const cell = document.querySelector('.part td.now'), wrap = cell?.closest('.tw');
+  if (wrap) {
+    wrap.scrollLeft = cell.offsetLeft - wrap.clientWidth / 2;
+    wrap.scrollTop = cell.offsetTop - wrap.clientHeight / 2;
+  }
   $('card').scrollIntoView({ block: 'nearest' });
 }
 function finish() {
@@ -470,9 +626,9 @@ function drawLog() {
   }
   $('log').replaceChildren(...out);
 }
+const answering = () => log.length > 0 && !log.at(-1).reply && !log.at(-1).error;
 async function say(question) {
-  const last = log.at(-1);
-  if (!usable() || (last && !last.reply && !last.error)) return;
+  if (!usable() || answering()) return;
   const entry = { question };
   const turn = chatTurn;
   log.push(entry);
@@ -745,19 +901,19 @@ addEventListener('pagehide', forget);
 $('run').onclick = run;
 $('stop').onclick = stop;
 $('note').onclick = event => {
-  const box = event.target.closest('.s');
-  if (box) pick(+box.dataset.i);
+  const box = event.target.closest('.s, td[data-claim]');
+  if (box) pick(+box.dataset.i, +(box.dataset.claim ?? 0));
 };
 $('note').onkeydown = event => {
-  if ((event.key === 'Enter' || event.key === ' ') && event.target.classList.contains('s')) {
+  if ((event.key === 'Enter' || event.key === ' ') && event.target.matches('.s, td[data-claim]')) {
     event.preventDefault();
-    pick(+event.target.dataset.i);
+    pick(+event.target.dataset.i, +(event.target.dataset.claim ?? 0));
   }
 };
 $('ask').onsubmit = event => {
   event.preventDefault();
   const question = $('msg').value.trim();
-  if (!question) return;
+  if (!question || answering()) return; // 답을 기다리는 동안 쓴 질문은 지우지 않고 둔다
   $('msg').value = '';
   say(question);
 };

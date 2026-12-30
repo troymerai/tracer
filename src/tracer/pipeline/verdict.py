@@ -9,6 +9,7 @@ OPPOSITE = "공시와 반대"
 NO_EVIDENCE = "공시에 근거 없음"
 AGREES = "공시와 일치"
 OPINION = "의견"  # 대조하지 않는다
+OUT_OF_SCOPE = "확인 대상 아님"  # 전망, 주가, 투자의견. 대조하지 않는다
 
 
 @dataclass(frozen=True)

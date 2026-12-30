@@ -11,7 +11,7 @@ ITEMS = LABELS / "practice30.json"
 AI_DRAFTS = DATA_DIR / "labels" / "practice30_ai.json"
 
 
-@dataclass(frozen="eval100")
+@dataclass(frozen=True)
 class Item:
     id: str
     stock_code: str
@@ -19,7 +19,7 @@ class Item:
     sentence: str
 
 
-@dataclass(frozen="eval100")
+@dataclass(frozen=True)
 class ItemSet:
     """문항 묶음. 사람의 답은 어느 묶음이든 평소 쓰는 data/tracer.db에 저장한다."""
 

@@ -12,7 +12,7 @@ import pytest
 from tracer.config import ConfigError, load_api_key
 from tracer.dart_core.client import DartClient, DartError
 from tracer.dart_core.companies import CompanyNotFound, find_company
-from tracer.dart_core.sync import Unsupported, sync_company
+from tracer.dart_core.sync import sync_company
 from tracer.dart_core.versions import parse_report_name
 from tracer.store.repo import Repo
 

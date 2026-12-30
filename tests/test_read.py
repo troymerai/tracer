@@ -4,7 +4,6 @@ from decimal import Decimal
 
 import pytest
 
-from tracer.facts.calc import Calculator
 from tracer.pipeline.read import read_numbers
 from tracer.pipeline.verdict import AGREES, DIFFERENT
 from tracer.pipeline.verify import tidy
@@ -209,3 +208,11 @@ def test_profit_without_a_number(opening):
 def test_no_profit_is_left_to_the_model():
     assert read("2026년 3분기에는 영업이익을 내지 못했다.") is None
     assert read("2026년 3분기에는 매출을 냈다.") is None
+
+
+def test_part_is_found_even_if_the_model_spaced_the_amount():
+    text = "2026년 3분기 매출 300억 원 중 폴리머가 200억 원이고, 기타 첨가제 30억 원 순이다."
+    answer = ClaimList(claims=[
+        claim("기타 첨가제 30 억 원", "재무수치", item="매출액", metric="금액", value="30 억 원", period="2026Q3")
+    ])
+    assert tidy(answer, text, ("켐트로스",)).claims[0].kind == "사실"

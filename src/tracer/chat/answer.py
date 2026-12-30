@@ -6,12 +6,12 @@
 """
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from pydantic import BaseModel
 
 from tracer.chat import unsure, years
-from tracer.chat.question import about_a_part, in_years, read_question
+from tracer.chat.question import PROFIT_ASKED, about_a_part, in_years, read_question, until_month
 from tracer.chat.write import as_shown, part_year, write
 from tracer.chat.years import with_topic
 from tracer.facts.accounts import find_account
@@ -77,10 +77,15 @@ def ask(
         f"<최근 보고서>{period_code(latest)}</최근 보고서>\n<직전>{before}</직전>\n"
         f"<질문>\n{question}\n</질문>"
     )
-    spelled = years.spell_years(question, int(day[:4]))
+    spelled = until_month(years.spell_years(question, int(day[:4])), calc.fiscal_month)
     text = in_years(spelled, int(day[:4]), company.name)
     items = [t for t in scan(text) if t.kind == "항목"]
-    if (when := unsure.too_fine(text)) and items and not about_a_part(unsure.without_time(spelled), company.name):
+    net = None
+    if PROFIT_ASKED.search(spelled) and not items and not previous and not about_a_part(spelled, company.name):
+        # "3분기에 적자 났어?"에는 영업이익으로 답하고 당기순이익도 함께 적는다
+        net = "당기순이익"
+        spelled, text = f"{spelled} 영업이익", f"{text} 영업이익"
+    if (when := unsure.too_fine(text)) and items and not about_a_part(unsure.without_time(text), company.name):
         item = item_name(items[0].match.group("item"))
         return Reply(
             f"{when} {with_topic(item)} 알 수 없습니다.", "재무제표에는 분기와 한 해의 값만 있습니다.",
@@ -147,7 +152,22 @@ def ask(
         extra.append("가장 최근에 공시된 분기로 답했습니다.")
     if fs_div == "OFS":
         extra += guessed
-    return _number(calc, subject, period, extra, latest)
+    reply = _number(calc, subject, period, extra, latest)
+    if PROFIT_ASKED.search(question) and item in ("영업이익", "당기순이익"):
+        reply = _with_side(reply)
+        if net:
+            other = _with_side(_number(calc, subject.model_copy(update={"item": net}), period, [], latest))
+            if other.formula:
+                reply = replace(reply, detail=f"{other.text} {reply.detail}".strip(), evidence=tuple(dict.fromkeys([*reply.evidence, *other.evidence])))
+    return reply
+
+
+def _with_side(reply: Reply) -> Reply:
+    """이익 금액 뒤에 흑자인지 적자인지 적는다."""
+    if re.search(r"(?:늘었|줄었)습니다\.$", reply.text):  # 바뀌었으면 "(적자 전환)"이 붙어 있다
+        return replace(reply, text=f"{reply.text} 한 해 전에도 흑자였습니다.")
+    side = "적자" if " -" in reply.text else "흑자"
+    return replace(reply, text=re.sub(r"원입니다\.$", f"원으로 {side}입니다.", reply.text))
 
 
 def _check(answer: Question) -> str:

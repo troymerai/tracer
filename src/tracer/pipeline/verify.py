@@ -1,14 +1,14 @@
 """초안 대조. 숫자는 코드가 견주고, 나머지만 모델에 묻는다."""
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field, replace
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from difflib import SequenceMatcher
 
-from tracer.drafts.names import called, written_as
-from tracer.drafts.sentences import Sentence, split_sentences
+from tracer.drafts.names import called, other_name, subject_firm, written_as
+from tracer.drafts.sentences import Sentence, is_heading, split_sentences
 from tracer.facts.accounts import find_account
 from tracer.facts.calc import RATIOS, Answer, Calculator, Period, parse_period
 from tracer.facts.compare import (
@@ -28,10 +28,14 @@ from tracer.facts.compare import (
 )
 from tracer.llm.client import LLMClient, LLMError, LLMUnavailable
 from tracer.llm.schemas import Claim, ClaimList, Judgement
+from tracer.pipeline.amounts import is_filed, mend, money_in, neat
+from tracer.pipeline.brief import read_brief
 from tracer.pipeline.linking import Linked, link
 from tracer.pipeline.local import LocalJudge, in_digits, is_opinion, stray_chinese
 from tracer.pipeline.read import NumberClaim, find_periods, read_numbers, split_clauses
-from tracer.pipeline.verdict import OPINION, UNKNOWN, Findings, decide
+from tracer.pipeline.scope import out_of_scope
+from tracer.pipeline.whose import in_brackets, part_name
+from tracer.pipeline.verdict import NO_EVIDENCE, OPINION, OPPOSITE, OUT_OF_SCOPE, UNKNOWN, Findings, decide
 from tracer.retrieval.search import Chunk, Searcher, expand_query
 from tracer.retrieval.tables import describe, in_eok
 
@@ -53,6 +57,11 @@ _PRAISE = re.compile(
     r"(?<![가-힣])(?:믿음직|신뢰|인기|꼭\s*필요|만족|뛰어나|뛰어난|훌륭|탁월|독보적|최고의|매력|유망|편리|친절|아름다|멋[지진]|재미)"
 )
 _BEYOND = re.compile(r"사상\s*최[대고저]|역대|창사\s*이래|창립\s*이래|상장\s*이래")
+# 견주거나 아니라고 하는 말이 있으면 숫자가 같아도 반대일 수 있다
+_AGAINST = re.compile(r"보다|넘|못|않|없|적다|적게|많|크다|작|감소|증가|아니|종료|거절|개발")
+_DATES = re.compile(r"\d{4}\s*\.\s*\d{1,2}|\d+\s*(?:년|분기|월|일|차|회|기|주기|심|상|구역|공장)(?![가-힣]*율)|[A-Za-z]+\d+")
+_KIND = re.compile(r"부문|사업부?|본부|제품|상품|소재|지역|시장")
+_US = re.compile(r"당사|동사|(?<![가-힣])회사")
 _YEAR = re.compile(r"((?:19|20)\d{2})\s*년")
 # 앞 문장이 없으면 무엇을 가리키는지 알 수 없는 말
 _POINTING = re.compile(r"^(?:\S+\s+)?(?:그|이|해당)\s+(?!회사|기간|밖|외|중|후|때|가운데|결과)[가-힣]+")
@@ -75,6 +84,9 @@ class ClaimResult:
     value: str = ""  # 초안에 적힌 값
     fixed: str = ""  # 공시 값으로 바꾼 것. 숫자만 바꿔서 맞을 때만 채운다
     answer: Answer | None = None
+    votes: tuple[str, ...] = ()  # 로컬 모델이 여러 번 낸 답
+    places: tuple[str, ...] = ()  # 직접 확인할 만한 구간 ID
+    unsure: bool = False  # 여러 번 낸 답이 갈려, 사람이 원문을 봐야 한다
 
 
 @dataclass
@@ -87,22 +99,28 @@ class SentenceResult:
 
 
 class Verifier:
-    def __init__(self, calc: Calculator, searcher: Searcher, llm: LLMClient):
+    def __init__(self, calc: Calculator, searcher: Searcher, llm: LLMClient, firms: Collection[str] = ()):
+        """firms는 다른 상장회사의 이름들. 다른 회사 이야기를 가려낼 때 쓴다."""
         self.calc = calc
         self.searcher = searcher
         self.llm = llm
+        self.last_period = calc.last_period()
+        self.firms = frozenset(firms)
         self.sample = 0  # 1부터는 번호마다 조금씩 다른 답을 받는다
         name = calc.repo.company_name(calc.corp_code) if calc.repo else ""
         self.names = tuple({n for n in (name, re.sub(r"\(주\)|㈜|주식회사", "", name).strip()) if n})
 
     def run(
-        self, text: str, report: Callable[[SentenceResult], None] = lambda result: None
+        self, text: str, report: Callable[[SentenceResult], None] = lambda result: None,
+        marks: Collection[str] = (),
     ) -> list[SentenceResult]:
-        sentences = split_sentences(text)
+        sentences = split_sentences(text, marks)
         linked = link(
-            [s.text for s in sentences], self.calc.fiscal_month, int(self.calc.as_of[:4])
+            [s.text for s in sentences], self.calc.fiscal_month, int(self.calc.as_of[:4]), self.last_period
         )
         first_period = self._first_period(linked[:3])
+        outside = self._outside(linked)
+        others = self._others(text, sentences) if self.firms and self.names else [""] * len(sentences)
         stopped = ""
 
         def check(i: int) -> SentenceResult:
@@ -112,7 +130,7 @@ class Verifier:
                 return result
             before = [x.text for x in linked[max(0, i - 2) : i]]
             try:
-                self._sentence(result, linked[i], sentences[0].text, before, first_period)
+                self._sentence(result, linked[i], outside[i], others[i], sentences[0].text, before, first_period)
             except LLMError as error:
                 result.problem = str(error)
             except LLMUnavailable as error:
@@ -130,10 +148,19 @@ class Verifier:
         return [future.result() for future in waiting]
 
     def _sentence(
-        self, result, linked: Linked, title: str, before: list[str], first_period
+        self, result, linked: Linked, outside: str, other: str, title: str, before: list[str], first_period
     ) -> None:
         text = linked.text
-        first_period = linked.period or first_period
+        if is_heading(linked.original):
+            return
+        if outside:
+            result.claims = [ClaimResult(linked.original.strip(), OUT_OF_SCOPE, reason=outside)]
+            return
+        if other:
+            why = f"{other}에 대한 내용이라 {self.names[0]}의 공시로 확인할 수 없습니다"
+            result.claims = [ClaimResult(linked.original.strip(), OUT_OF_SCOPE, reason=why)]
+            return
+        first_period = self._own_period(text) or linked.period or first_period
         context = [title, *(b for b in before if b != title)] if before else []
         read, left = self._read(text)
         checked = [self._read_number(c, first_period) for c in read]
@@ -142,13 +169,50 @@ class Verifier:
                 if not any(_same_part(claim.quote, c.quote) for c in read):
                     checked.append(self._check(claim, text, first_period, not context))
         if linked.cuts:
-            checked = [
-                replace(c, quote=linked.back(c.quote), notes=(*linked.notes, *c.notes)) for c in checked
-            ]
+            quotes = [linked.back(c.quote) for c in checked]
+            checked = [replace(c, quote=q, notes=(*linked.notes_for(q), *c.notes)) for c, q in zip(checked, quotes)]
         result.claims = checked
         covered = {n for c in checked for n in _NUMBER.findall(c.quote)}
         numbers = _NUMBER.findall(_DATE_WORDS.sub(" ", linked.original))
         result.unchecked_numbers = [n for n in numbers if n not in covered]
+
+    def _outside(self, sentences: list[Linked]) -> list[str]:
+        """문장마다, 공시와 견줄 수 없는 까닭. 앞 문장이 전망이나 주가면 그것을 이어받는 문장도 그렇다."""
+        found, before = [], ""
+        for linked in sentences:
+            said = [f.period for f in find_periods(linked.text, self.calc.fiscal_month) if f.period]
+            why = out_of_scope(linked.text, said, self.last_period, before)
+            found.append(why)
+            if why or not is_heading(linked.original):
+                before = why
+        return found
+
+    def _others(self, text: str, sentences: list[Sentence]) -> list[str]:
+        """문장마다, 다른 회사만 말하고 있으면 그 회사. 이 회사 공시에 나오는 회사(자회사, 거래처)는 빼고 본다.
+
+        같은 문단에서는 앞 문장의 임자가 이어진다.
+        """
+        filed = "\n".join(c.text for c in self.searcher.chunks)
+        found, now, line = [], "", -1
+        for sentence in sentences:
+            here = text.count("\n", 0, sentence.start)
+            if here != line:
+                now, line = "", here
+            if _US.search(sentence.text) or called(sentence.text, self.names):
+                now = ""
+            elif firm := subject_firm(sentence.text, self.names, self.firms):
+                now = "" if firm in filed else firm
+            found.append(now)
+        return found
+
+    def _own_period(self, text: str) -> Period | None:
+        """문장이 한 때만 말하면 그때. "2025년 들어서며 매출 1.41조 원을 기록했다"는 그해의 값으로 본다."""
+        found = find_periods(text, self.calc.fiscal_month)
+        if len(found) != 1:
+            return None
+        if found[0].period or found[0].year >= int(self.calc.as_of[:4]) or not re.search(r"년\s*들어", text):
+            return found[0].period
+        return Period(found[0].year, 4, True)
 
     def _first_period(self, sentences: list[Linked]) -> Period | None:
         """앞에서 때를 말하지 않은 문장은 초안 첫머리에 적힌 때를 따른다."""
@@ -166,6 +230,9 @@ class Verifier:
         whole = read_numbers(text, names, month)
         if whole:
             return whole, False
+        brief, left = read_brief(text, names, month, self.last_period)
+        if brief:
+            return brief, left
         found: list[NumberClaim] = []
         left = False
         for start, end in split_clauses(text):
@@ -190,15 +257,16 @@ class Verifier:
 
     def _claims(self, text: str, context: list[str]) -> list[Claim]:
         user = f"<참고>\n{chr(10).join(context)}\n</참고>\n<문장>\n{text}\n</문장>"
+        names = self._names(text)
         try:
             answer = self.llm.ask(
-                CLAIM_PROMPT, user, ClaimList, lambda a: check_claims(tidy(a, text), text, context)
+                CLAIM_PROMPT, user, ClaimList, lambda a: check_claims(tidy(a, text, names), text, context)
             )
         except LLMError:
             if not self.llm.backend.local:
                 raise
             return [_whole(text)]  # 나누지 못하면 문장 전체를 주장 하나로 본다
-        claims = tidy(answer, text).claims
+        claims = tidy(answer, text, names).claims
         # "19.55%를 가진 자회사가 순이익을 냈다"를 나누면서 순이익이 19.55%라고 하기도 한다
         crossed = any(c.kind == "재무수치" and re.search(r"\d", c.value or "")
                       and _squeeze(c.value) not in _squeeze(c.quote) for c in claims)
@@ -321,27 +389,46 @@ class Verifier:
         # quote에는 "어느 토지의" 같은 말이 빠져 있을 수 있어 문장 전체로 찾는다.
         names = self._names(text)
         chunks = self.searcher.search(text, TOP, names)
+        looked = chunks
         if self._too_old(claim.quote, chunks):
             return _unknown(claim, f"받아 둔 {KEPT_YEARS}년치 공시보다 오래된 때를 말합니다")
-        judgement = self._judge(claim, chunks, text)
+        judgement, votes = self._judge(claim, chunks, text)
         if judgement.label == "불충분":
             # 주장만으로, 부르는 말을 바꿔 한 번 더 찾는다. 새로 나온 근거가 있을 때만 다시 묻는다.
             seen = {(c.span_id, c.text) for c in chunks}
             more = self.searcher.search(expand_query(claim.quote), TOP * 2, names)
             fresh = [c for c in more if (c.span_id, c.text) not in seen][:TOP]
             if fresh:
-                chunks = fresh
-                judgement = self._judge(claim, chunks, text)
+                judgement, votes = self._judge(claim, fresh, text)
+                chunks, looked = fresh, chunks + fresh
         if judgement.label == "불충분" and (years := _YEAR.findall(claim.quote)):
             if max(map(int, years)) < int(self.calc.as_of[:4]) - KEPT_YEARS:
                 return _unknown(claim, f"받아 둔 {KEPT_YEARS}년치 공시보다 오래된 때를 말합니다")
         used = [chunks[int(name[1:]) - 1] for name in judgement.evidence]
+        places = {c.place: c.span_id for c in reversed(used or looked[:3])}
+        verdict = decide(Findings(judgement=judgement.label))
         return ClaimResult(
             quote=claim.quote,
-            verdict=decide(Findings(judgement=judgement.label)),
+            verdict=verdict,
             evidence=tuple(dict.fromkeys(c.span_id for c in used)),
-            reason=_readable(judgement.reason, "\n".join(c.text for c in chunks)),
+            reason=_readable(judgement.reason, chunks),
+            votes=votes,
+            places=tuple(places.values())[::-1][:2],
+            unsure=self._unsure(verdict, votes, text, names) or verdict == OPPOSITE and (
+                _weak(claim.quote, judgement.reason, text, self.names)
+                or is_filed(claim.quote, [(c.text, c.unit) for c in used])
+            ),
         )
+
+    def _unsure(self, verdict: str, votes: tuple, text: str, names: tuple[str, ...]) -> bool:
+        """사람이 원문을 봐야 하는 판정인지."""
+        # 연습 문장에서 답이 갈린 "반대"와 "근거 없음"은 34개 중 7개가 틀렸고, 세 번 모두 같으면 151개 중 12개가 틀렸다
+        if verdict in (OPPOSITE, NO_EVIDENCE) and len(set(votes)) > 1:
+            return True
+        # "메모리 가격이 올랐다"는 산업 이야기에 이 회사가 사들인 값을 대고 반대라고 하는 일이 있다.
+        # 연습 문장에서 맞게 본 "반대" 132개 가운데 회사를 부르지 않은 문장은 3개뿐이었다.
+        about_us = any(name in text for name in names) or _US.search(text)
+        return verdict == OPPOSITE and bool(self.names) and not about_us
 
     def _too_old(self, quote: str, chunks: list[Chunk]) -> bool:
         """받아 둔 공시보다 오래된 해만 말하고, 찾은 근거에도 그 해가 나오지 않는다."""
@@ -351,9 +438,9 @@ class Verifier:
             return False
         return not any(year in c.text for year in years for c in chunks)
 
-    def _judge(self, claim: Claim, chunks: list[Chunk], text: str) -> Judgement:
+    def _judge(self, claim: Claim, chunks: list[Chunk], text: str) -> tuple[Judgement, tuple]:
         if not chunks:
-            return Judgement(label="불충분", evidence=[], reason="관련된 공시 구간이 없습니다")
+            return Judgement(label="불충분", evidence=[], reason="관련된 공시 구간이 없습니다"), ()
         names = {f"E{i}" for i in range(1, len(chunks) + 1)}
         quote = claim.quote
         if self.llm.backend.local:
@@ -367,9 +454,10 @@ class Verifier:
         )
 
         if self.llm.backend.local:
-            return LocalJudge(
+            judge = LocalJudge(
                 self.llm, quote, user, evidence, chunks, self._names(text), self.sample
-            ).run()
+            )
+            return judge.run(), judge.votes
 
         def check(answer: Judgement) -> str:
             if not set(answer.evidence) <= names:
@@ -378,7 +466,31 @@ class Verifier:
                 return "근거 번호가 없음"
             return ""
 
-        return self.llm.ask(JUDGE_PROMPT, user, Judgement, check)
+        return self.llm.ask(JUDGE_PROMPT, user, Judgement, check), ()
+
+
+def _weak(quote: str, reason: str, text: str, names: tuple[str, ...]) -> bool:
+    """"공시와 반대"라면서 댄 까닭이 약한지."""
+    said, filed = _amounts(quote), _amounts(reason)
+    if said and filed and not _AGAINST.search(reason):
+        # "공시에는 41.91%로 적혀 있습니다"라면서 41.91%라는 주장을 틀렸다고 하는 일이 있다
+        same = [any(f.quantize(s, ROUND_HALF_UP) == s for s in said) for f in filed]
+        if all(same):
+            return True
+    # 폴리머 매출을 말하는데 폴리머라는 말이 없는 줄을 대고 틀렸다고 한다
+    part = part_name(quote, text, names) if names else ""
+    if not part:
+        around = in_brackets(quote, text)
+        return bool(around) and not any(word in reason for word in around)
+    if re.search(rf"[&ㆍ·/]\s*{re.escape(_squeeze(part)[:4])}", _squeeze(reason)):
+        return True  # "반도체 소재"를 말하는데 "첨단&반도체 소재"의 값을 댄다
+    words = re.findall(r"[가-힣A-Za-z]{2,}", part)
+    named = [w for w in words if not _KIND.fullmatch(w)] or words
+    return 2 * sum(word[:2] in reason for word in named) <= len(named)
+
+
+def _amounts(text: str) -> list[Decimal]:
+    return [Decimal(n.replace(",", "")) for n in _NUMBER.findall(_DATES.sub(" ", text))]
 
 
 def _whole(text: str) -> Claim:
@@ -393,8 +505,10 @@ _PRICE = re.compile(r"가격|단가|값|비싸|싸[다진졌]|평균|[당]\s*\d"
 _SALES = re.compile(r"매출|팔[았린렸아]|판매")
 
 
-def _readable(reason: str, evidence: str) -> str:
-    """중국어가 섞인 문장은 빼고 보여 준다. 근거와 판정은 그대로 남는다."""
+def _readable(reason: str, chunks: list[Chunk]) -> str:
+    """단위를 잘못 옮긴 금액을 고치고, 중국어가 섞인 문장은 빼고 보여 준다. 근거와 판정은 그대로 남는다."""
+    sources, evidence = [(c.text, c.unit) for c in chunks], "\n".join(c.text for c in chunks)
+    reason = neat(mend(reason, sources, set().union(*(money_in(*s) for s in sources))))
     if not stray_chinese(reason, evidence):
         return reason
     return " ".join(s for s in re.split(r"(?<=\.)\s+", reason) if not stray_chinese(s, evidence))
@@ -434,7 +548,7 @@ def _number_result(
         verdict=decide(Findings(unknown_reason=unknown, number=compared.result)),
         found=answer.display if answer else "",
         formula=answer.formula if answer else "",
-        evidence=tuple(f.span_id for f in answer.facts if f.span_id) if answer else (),
+        evidence=answer.evidence if answer else (),
         cause=compared.cause,
         reason=compared.reason,
         notes=(*notes, *(answer.notes if answer else ())),
@@ -461,11 +575,11 @@ _PART_SUBJECT = re.compile(r"(?:부문|사업부|사업|법인|지점|공장|브
 _OTHER_FIRM = re.compile(r"(?:종속|관계|계열|자)\s?(?:회사|기업)|투자한|출자한|인수한|법인[은이의]")
 
 
-def tidy(answer: ClaimList, text: str) -> ClaimList:
+def tidy(answer: ClaimList, text: str, names: tuple[str, ...] = ()) -> ClaimList:
     """모델이 옮겨 적으며 바꾼 띄어쓰기와 조사를 문장에 맞춘다. 다시 불러도 결과가 같다."""
     claims = []
     for claim in answer.claims:
-        quote = _original(claim.quote, text)
+        claim = claim.model_copy(update={"quote": _original(claim.quote, text)})
         value = claim.value
         if value and (number := re.search(r"[△▲\-−]?\s*\d[\d,.\s조억천백만원%]*", value)):
             if _squeeze(number.group()) in _squeeze(text):
@@ -479,9 +593,9 @@ def tidy(answer: ClaimList, text: str) -> ClaimList:
             kind = "사실"  # "2022년부터 2024년까지 줄었다"는 지나간 일이라 공시로 볼 수 있다
         if kind == "의견" and _SAID.search(text) and not _GUESS.search(text):
             kind = "사실"
-        if kind == "재무수치" and not _is_company_number(claim, text):
+        if kind == "재무수치" and not (_is_company_number(claim, text) and _is_own(claim, text, names)):
             kind = "사실"
-        claims.append(claim.model_copy(update={"quote": quote, "value": value, "kind": kind}))
+        claims.append(claim.model_copy(update={"value": value, "kind": kind}))
     return ClaimList(claims=claims)
 
 
@@ -510,6 +624,14 @@ def _is_company_number(claim: Claim, text: str) -> bool:
         return False
     labels = account.labels if account else (claim.item, claim.item.removesuffix("률"))
     return any(_squeeze(label) in _squeeze(text) for label in labels)
+
+
+def _is_own(claim: Claim, text: str, names: tuple[str, ...]) -> bool:
+    """이 회사의 숫자인지. 회사 이름을 모르면 그렇다고 본다."""
+    account = find_account(claim.item)
+    labels = account.labels if account else (claim.item, claim.item.removesuffix("률"))
+    at = [text.find(label) for label in labels if label in text]
+    return not (names and (at and other_name(text, min(at), names) or part_name(claim.quote, text, names)))
 
 
 def _same_part(a: str, b: str) -> bool:

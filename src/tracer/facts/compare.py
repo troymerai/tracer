@@ -6,7 +6,7 @@
 
 import re
 from dataclasses import dataclass, replace
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
 
 from tracer.facts.accounts import find_account
 from tracer.facts.calc import RATIOS, Answer, Calculator, NotFound, Period, change
@@ -147,6 +147,12 @@ def compare_quantity(calc: Calculator, target: Target, quantity: Quantity) -> Co
         return Comparison("확인 불가", answer, reason=answer.status)
     if matches(quantity, answer.value):
         return Comparison("일치", answer)
+    if quantity.step <= Decimal("0.1") if quantity.unit == "%" else abs(quantity.value) >= 100 * quantity.step:
+        steps = (Decimal(answer.value) / quantity.step).quantize(Decimal(1), ROUND_DOWN)
+        if steps * quantity.step == quantity.value:
+            return Comparison("일치", answer, reason="뒷자리를 반올림하지 않고 버린 값입니다")
+    if target.metric == "증가율" and abs(answer.value) >= 1000 and abs(answer.value - quantity.value) * 1000 <= abs(answer.value):
+        return Comparison("일치", answer, reason="반올림한 금액으로 계산한 값으로 보입니다")
     if quantity.approximate:
         # "약"의 허용 폭은 파일럿에서 정한다. 그전에는 다르다고 단정하지 않는다.
         return Comparison("확인 불가", answer, reason="'약'이 붙은 숫자라 사람이 확인해야 합니다")

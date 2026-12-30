@@ -74,6 +74,14 @@ class CompanyList:
         return [row[-1] for row in sorted(found, key=lambda row: row[:4])[:limit]]
 
 
+def listed_names(data_dir: Path) -> frozenset[str]:
+    """상장회사 이름. 받아 둔 목록이 없으면 비어 있다."""
+    try:
+        return frozenset(c.name for c in CompanyList(data_dir).all())
+    except (OSError, ValueError, zipfile.BadZipFile):
+        return frozenset()
+
+
 def find_company(client: DartClient, data_dir: Path, query: str) -> Company:
     """종목코드나 정확한 회사명으로 한 곳을 찾는다. 못 찾으면 목록을 새로 받아 한 번 더 본다."""
     companies = CompanyList(data_dir)

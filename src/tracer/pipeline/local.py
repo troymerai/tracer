@@ -49,6 +49,21 @@ def stray_chinese(text: str, evidence: str) -> list[str]:
     return [word for word in _CHINESE.findall(text) if word not in evidence]
 
 
+# 모델이 "2026 년 3 월", "( 주)"처럼 띄어 쓰는 버릇
+_GAP = re.compile(
+    r"(?<=\d) (?=(?:년|월|일|분기|반기|개월|명|건|개|주|원|조|억|천|만|백만|배|톤|장|대|곳|위|심|상(?!장)|차|호|기|회|세|시간|%))"
+)
+# "84% 를", "(주) 입니다", "3S 의"
+_LOOSE = re.compile(
+    r"(?<=[\d%)A-Za-z]) (?=(?:입니다|이며|이고|으로|에서|에게|부터|까지|[은는이가을를의에로와과도])(?:[\s.,]|$))"
+)
+
+
+def close_gaps(text: str) -> str:
+    """모델이 벌려 쓴 띄어쓰기를 붙인다."""
+    return _LOOSE.sub("", _GAP.sub("", text.strip()).replace("( ", "(").replace(" )", ")"))
+
+
 def in_digits(text: str) -> str:
     """"열 주를 한 주로"를 "10주를 1주로"로. 숫자로 적어야 공시의 15주와 다르다는 것을 알아본다."""
     return _COUNTED.sub(lambda m: str(_COUNTS[m.group(1)]), text)
@@ -63,6 +78,7 @@ class LocalJudge:
     ):
         self.llm, self.quote, self.evidence, self.names = llm, quote, evidence, names
         self.first = sample + 1  # 0번은 늘 같은 답이라 1번부터 묻는다
+        self.votes: tuple[str, ...] = ()  # 처음 세 번의 답
         self.units = {f"E{i}": c.unit for i, c in enumerate(chunks, 1)}
         tips = kind_hints(quote)
         if any(c.basis == "별도" for c in chunks):
@@ -75,6 +91,7 @@ class LocalJudge:
             answers = list(pool.map(self._try, range(self.first, self.first + VOTES)))
         usable = [a for a in answers if isinstance(a, Judgement)]
         counts = Counter(a.label for a in usable)
+        self.votes = tuple(a.label for a in usable)
         top = max(counts.values(), default=0)
         most = next((a for a in usable if counts[a.label] == top), None)
         answer = most if len(counts) == 1 else self._think() or most

@@ -7,6 +7,7 @@
 import io
 import struct
 import zlib
+from collections import Counter
 from dataclasses import dataclass, field
 from itertools import islice
 
@@ -16,6 +17,7 @@ from tracer.drafts.common import MAX_UNPACKED, DraftError
 
 # 레코드 종류 (HWPTAG_BEGIN = 16)
 PARAGRAPH, TEXT, CONTROL, LIST, TABLE = 66, 67, 71, 72, 77
+_UNREAD = {84: "그래프", 85: "사진", 95: "그래프"}  # OLE 개체는 거의 그래프다
 
 _COMPRESSED = 1
 _LOCKED = 1 << 1 | 1 << 4 | 1 << 8 | 1 << 10  # 암호, DRM, 인증서 암호화, 인증서 DRM
@@ -33,7 +35,8 @@ class Record:
     children: list["Record"] = field(default_factory=list)
 
 
-def hwp_text(body: bytes) -> str:
+def read_hwp(body: bytes) -> tuple[str, Counter]:
+    """글과, 읽지 못한 사진과 그래프의 수."""
     try:
         with olefile.OleFileIO(io.BytesIO(body)) as ole:
             if not ole.exists("FileHeader"):
@@ -53,10 +56,17 @@ def hwp_text(body: bytes) -> str:
                     data = _unpack(data, left)
                 left -= len(data)
                 sections.append(data)
-        lines = [line for data in sections for line in _lines(read_records(data))]
+        records = [r for data in sections for r in read_records(data)]
     except (OSError, struct.error, zlib.error):
         raise DraftError("한글 문서를 열 수 없습니다.") from None
-    return "\n".join(lines)
+    return "\n".join(_lines(records)), Counter(_unread(records))
+
+
+def _unread(records: list[Record]):
+    for record in records:
+        if record.tag in _UNREAD:
+            yield _UNREAD[record.tag]
+        yield from _unread(record.children)
 
 
 def _unpack(data: bytes, limit: int) -> bytes:

@@ -5,6 +5,9 @@
 """
 
 import re
+from collections.abc import Collection
+
+from tracer.drafts.sentences import shared_kiwi
 
 _LETTERS = dict(zip(
     "abcdefghijklmnopqrstuvwxyz",
@@ -67,3 +70,38 @@ def called(text: str, names: tuple[str, ...]) -> tuple[str, ...]:
             ):
                 short.append(form)
     return tuple(dict.fromkeys(full or short))
+
+
+def name_places(text: str, names: tuple[str, ...]) -> list[tuple[int, int]]:
+    """회사 이름이 적힌 자리. "심텍홀딩스"의 "심텍"은 다른 회사 이름의 앞부분이라 뺀다."""
+    ends = r"(?=(?:에서는|에서|에는|에게|으로|부터|까지|보다|이다|은|는|이|가|의|을|를|과|와|도|에|로|만|측|社)?(?![가-힣A-Za-z\d]))"
+    return [
+        m.span() for name in names if name
+        for m in re.finditer(rf"(?<![가-힣A-Za-z]){re.escape(name)}{ends}", text)
+    ]
+
+
+def subject_firm(text: str, names: tuple[str, ...], firms: Collection[str]) -> str:
+    """문장의 임자로 나온 다른 상장회사(firms)의 이름. 이 회사(names)를 말하는 문장이면 빈 글."""
+    if name_places(text, names):
+        return ""
+    name = other_name(text, len(text), names)
+    return name if name in firms else ""
+
+
+def other_name(text: str, at: int, names: tuple[str, ...]) -> str:
+    """at보다 앞에서 임자로 나온, names가 아닌 이름. "SK하이닉스의 매출액"에서 SK하이닉스."""
+    known = name_places(text, names)
+    tokens = [t for t in shared_kiwi().tokenize(text) if t.start < at]
+    for i, token in enumerate(tokens):
+        if token.tag not in ("NNP", "SL") or any(a <= token.start < b for a, b in known):
+            continue
+        end = i
+        while end + 1 < len(tokens) and tokens[end + 1].start == tokens[end].start + tokens[end].len and (
+            tokens[end + 1].tag in ("NNP", "SL", "NNG", "SN")
+        ):
+            end += 1
+        after = tokens[end + 1] if end + 1 < len(tokens) else None
+        if after and after.tag in ("JX", "JKS", "JKG") and after.form in ("은", "는", "이", "가", "의", "도"):
+            return text[token.start : tokens[end].start + tokens[end].len]
+    return ""

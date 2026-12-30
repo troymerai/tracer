@@ -3,35 +3,57 @@
 import io
 import re
 import zipfile
+from collections import Counter
 
 import docx
 from docx.table import Table
 from lxml import etree
 
 from tracer.drafts.common import MAX_UNPACKED, OLE, DraftError
-from tracer.drafts.hwp import hwp_text
-from tracer.drafts.pdf import pdf_text
+from tracer.drafts.hwp import read_hwp
+from tracer.drafts.report import Draft, read_report
+from tracer.drafts.sentences import is_table_row
 
 MAX_BYTES = 10 * 1024 * 1024
 
 
+AS_PDF = "PDF로 저장해서 올리면 표의 숫자까지 대조합니다"
+
+
 def extract_text(name: str, body: bytes) -> str:
+    return read_draft(name, body).text
+
+
+def read_draft(name: str, body: bytes) -> Draft:
     if len(body) > MAX_BYTES:
         raise DraftError("파일이 10MB를 넘습니다.")
     suffix = name.rsplit(".", 1)[-1].lower() if "." in name else ""
     if suffix == "txt":
-        text = _plain(body)
+        draft = Draft(_plain(body))
     elif suffix == "docx":
-        text = _docx(body)
+        draft = _with_notes(*_docx(body))
     elif suffix in ("hwp", "hwpx"):  # 확장자를 바꿔 저장한 파일이 있어 내용으로 가린다
-        text = _hangul(body)
+        draft = _with_notes(*_hangul(body))
     elif suffix == "pdf":
-        text = pdf_text(body)
+        draft = read_report(body)
     else:
         raise DraftError("docx, hwp, hwpx, pdf, txt만 읽을 수 있습니다.")
-    if not text.strip():
+    if not draft.text.strip():
         raise DraftError("파일에 글이 없습니다.")
-    return text
+    return draft
+
+
+def _with_notes(text: str, unread: Counter) -> Draft:
+    """Word와 한글은 글만 읽는다. 무엇이 빠졌는지 알려 준다."""
+    draft = Draft(text)
+    missed = [f"{name} {unread[name]}개" for name in ("사진", "그래프", "글상자") if unread[name]]
+    if missed:
+        draft.notes.append(f"{', '.join(missed)}는 읽지 못했습니다")
+    if any(map(is_table_row, text.split("\n"))):
+        draft.notes.append("표 안의 숫자는 대조하지 않습니다")
+    if draft.notes:
+        draft.notes.append(AS_PDF)
+    return draft
 
 
 def _plain(body: bytes) -> str:
@@ -45,7 +67,7 @@ def _plain(body: bytes) -> str:
     raise DraftError("글자 형식을 알 수 없습니다. UTF-8로 저장해 주세요.")
 
 
-def _docx(body: bytes) -> str:
+def _docx(body: bytes) -> tuple[str, Counter]:
     if body.startswith(OLE):
         raise DraftError("암호가 걸렸거나 예전 형식(doc)인 파일입니다.")
     try:
@@ -66,18 +88,21 @@ def _docx(body: bytes) -> str:
                 lines.append(" | ".join(text for text in cells.values() if text))
         else:
             lines.append(block.text)
-    return "\n".join(lines)
+    # 글상자는 옛 Word를 위해 두 번 적혀 있어 새 형식만 센다
+    kinds = {"pic": "사진", "imagedata": "사진", "chart": "그래프", "txbx": "글상자"}
+    names = (_name(e) for e in document.element.body.iter())
+    return "\n".join(lines), Counter(kinds[n] for n in names if n in kinds)
 
 
-def _hangul(body: bytes) -> str:
+def _hangul(body: bytes) -> tuple[str, Counter]:
     if body.startswith(OLE):
-        return hwp_text(body)
+        return read_hwp(body)
     if body.startswith(b"HWP Document File V3"):
         raise DraftError("한글 97 이전 형식입니다. 한글에서 hwpx로 저장해 주세요.")
     return _hwpx(body)
 
 
-def _hwpx(body: bytes) -> str:
+def _hwpx(body: bytes) -> tuple[str, Counter]:
     try:
         with zipfile.ZipFile(io.BytesIO(body)) as archive:
             if sum(i.file_size for i in archive.infolist()) > MAX_UNPACKED:
@@ -94,7 +119,10 @@ def _hwpx(body: bytes) -> str:
             roots = [etree.fromstring(archive.read(name), parser) for _, name in sorted(found)]
     except (zipfile.BadZipFile, etree.XMLSyntaxError, RuntimeError):
         raise DraftError("한글 문서를 열 수 없습니다.") from None
-    return "\n".join(line for root in roots for line in _hwpx_lines(root))
+    kinds = {"pic": "사진", "chart": "그래프", "ole": "그래프"}
+    names = (_name(e) for root in roots for e in root.iter())
+    text = "\n".join(line for root in roots for line in _hwpx_lines(root))
+    return text, Counter(kinds[n] for n in names if n in kinds)
 
 
 _SECTION = re.compile(r"Contents/section(\d+)\.xml")

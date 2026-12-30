@@ -12,21 +12,27 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from tracer.app import views
 from tracer.app.fetching import Busy, Fetcher, connect_dart
+from tracer.app.forms import ChartForm, TableForm, draft_form, marked_lines
 from tracer.chat.answer import Company, Subject, ask
 from tracer.config import DATA_DIR, ConfigError
 from tracer.dart_core.client import DartError
-from tracer.drafts.extract import MAX_BYTES, DraftError, extract_text
-from tracer.drafts.sentences import split_sentences
+from tracer.dart_core.companies import listed_names
+from tracer.drafts.extract import MAX_BYTES, DraftError, read_draft
+from tracer.drafts.sentences import is_heading, split_sentences
 from tracer.facts.calc import Calculator
+from tracer.facts.more import TableCalculator
 from tracer.llm.client import LLMClient, LLMError, LLMUnavailable
 from tracer.llm.models import CHOICES, choose, connect
+from tracer.pipeline.charts import check_chart
 from tracer.pipeline.fetch import explain
+from tracer.pipeline.tables import TableChecker
 from tracer.pipeline.verify import SentenceResult, Verifier
 from tracer.retrieval.rerank import OFF, connect_reranker
 from tracer.retrieval.search import Searcher, load_chunks
@@ -34,7 +40,7 @@ from tracer.store.repo import Repo
 
 STATIC = Path(__file__).with_name("static")
 LOCAL_HOSTS = {"localhost", "127.0.0.1"}
-MAX_SENTENCES = 100
+MAX_SENTENCES = 500  # 제목은 세지 않는다
 CALLS_PER_SENTENCE = 3
 LOCAL_CALLS_PER_SENTENCE = 30  # 로컬 모델은 여러 번 묻고, 돈이 들지 않는다
 KEPT_JOBS = 5
@@ -44,7 +50,9 @@ class Verification(BaseModel):
     company: str
     as_of: date
     model: str
-    text: str = Field(max_length=100_000)
+    text: str = Field(max_length=200_000)
+    tables: list[TableForm] = Field([], max_length=200)
+    charts: list[ChartForm] = Field([], max_length=200)
 
 
 class ChatQuestion(BaseModel):
@@ -208,13 +216,16 @@ def create_app(
             if len(body) > MAX_BYTES:
                 raise DraftError("파일이 10MB를 넘습니다.")
         name = unquote(request.headers.get("x-file-name", ""))
-        return {"text": extract_text(name, bytes(body))}
+        # 사진을 읽는 동안 다른 요청이 멈추지 않게 한다
+        return draft_form(await run_in_threadpool(read_draft, name, bytes(body)))
 
     @app.post("/api/verifications")
     def verify(wanted: Verification) -> dict:
         text = wanted.text.replace("\r\n", "\n")
-        sentences = len(split_sentences(text))
-        if not sentences:
+        marks = marked_lines(text, wanted.tables, wanted.charts)
+        found = split_sentences(text, marks)
+        sentences = sum(not is_heading(s.text) for s in found) or len(found)
+        if not sentences and not marks:
             raise DraftError("초안에 글이 없습니다.")
         if sentences > MAX_SENTENCES:
             raise DraftError(
@@ -229,14 +240,14 @@ def create_app(
         # 여기서 연결되지 않으면 초안은 아무 데도 보내지 않은 채 끝난다.
         backend = connect_model(choose(wanted.model))
         each = LOCAL_CALLS_PER_SENTENCE if backend.local else CALLS_PER_SENTENCE
-        llm = LLMClient(backend, max_calls=sentences * each)
-        job_id, job = uuid.uuid4().hex, Job(total=sentences)
+        llm = LLMClient(backend, max_calls=max(1, sentences) * each)
+        job_id, job = uuid.uuid4().hex, Job(total=max(1, sentences))
         jobs[job_id] = job
         while len(jobs) > KEPT_JOBS:
             _, old = jobs.popitem(last=False)
             old.stop.set()
         threading.Thread(
-            target=run_job, args=(library, job, wanted, text, llm), daemon=True
+            target=run_job, args=(library, job, wanted, text, marks, llm), daemon=True
         ).start()
         return {"id": job_id}
 
@@ -321,11 +332,13 @@ def create_app(
     return app
 
 
-def run_job(library: Library, job: Job, wanted: Verification, text: str, llm: LLMClient) -> None:
+def run_job(
+    library: Library, job: Job, wanted: Verification, text: str, marks: dict, llm: LLMClient
+) -> None:
     repo = library.repo()
 
     def report(result: SentenceResult) -> None:
-        job.done = result.sentence.number
+        job.done += not is_heading(result.sentence.text)
         if job.stop.is_set():
             raise Stopped
 
@@ -336,14 +349,24 @@ def run_job(library: Library, job: Job, wanted: Verification, text: str, llm: LL
         searcher.rerank = connect_reranker()
         if job.stop.is_set():
             return
+        if marks:
+            job.step = "표와 그래프를 공시와 비교하는 중입니다"
+        checker, values = TableChecker(calc), TableCalculator(calc)
+        parts = {
+            line: views.table_view(repo, form, checker) if isinstance(form, TableForm)
+            else views.chart_view(repo, form, *check_chart(form.chart(), values))
+            for line, form in marks.items()
+        }
+        if job.stop.is_set():
+            return
         job.step = "문장을 공시와 비교하는 중입니다"
-        results = Verifier(calc, searcher, llm).run(text, report)
-        if all(r.problem for r in results):
+        results = Verifier(calc, searcher, llm, listed_names(library.data_dir)).run(text, report, marks)
+        if results and all(r.problem for r in results):
             job.error = results[0].problem
             return
         cost = llm.usage.cost(llm.backend.model)
         job.result = {
-            "pieces": views.draft_view(repo, text, results),
+            "pieces": views.draft_view(repo, text, results, parts),
             "model": llm.backend.model,
             "calls": llm.usage.calls,
             "cost": f"{cost:.4f}" if cost is not None else "",

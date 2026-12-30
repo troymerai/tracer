@@ -24,6 +24,7 @@ from tracer.pipeline.verdict import (
     NO_EVIDENCE,
     OPINION,
     OPPOSITE,
+    OUT_OF_SCOPE,
     UNKNOWN,
 )
 from tracer.pipeline.verify import (
@@ -76,7 +77,8 @@ def run(backend: Backend, max_calls: int = 40, cache_dir: Path | None = None):
 
 
 def sentence_verdict(result: SentenceResult) -> str:
-    verdicts = [c.verdict for c in result.claims]
+    # 라벨에는 전망과 주가를 말한 문장도 "의견"으로 적었다
+    verdicts = [OPINION if c.verdict == OUT_OF_SCOPE else c.verdict for c in result.claims]
     return next((v for v in WORST_FIRST if v in verdicts), result.problem or "판정 없음")
 
 
@@ -150,7 +152,7 @@ def run_labels(
                 "claims": [
                     {
                         "quote": c.quote, "verdict": c.verdict, "found": c.found,
-                        "cause": c.cause, "reason": c.reason, "evidence": c.evidence,
+                        "cause": c.cause, "reason": c.reason, "evidence": c.evidence, "votes": c.votes,
                     }
                     for c in result.claims
                 ],

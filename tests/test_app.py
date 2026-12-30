@@ -10,11 +10,12 @@ from fastapi.testclient import TestClient
 from tracer.app import server, views
 from tracer.app.server import create_app
 from tracer.chat.answer import Company, Subject, ask
-from tracer.chat.write import made_up, mend, money_in, neat, part_year
+from tracer.chat.write import all_sources, part_year
 from tracer.drafts.extract import DraftError, extract_text
 from tracer.facts.calc import Calculator
 from tracer.facts.compare import matches, parse_quantity, rewrite, signed, won
 from tracer.llm.client import LLMClient, LLMUnavailable
+from tracer.pipeline.amounts import made_up, mend, money_in, neat
 from tests.test_facts import MPLUS, repo  # noqa: F401
 from tests.test_verify import FakeBackend, claim, claims, searcher  # noqa: F401
 
@@ -148,6 +149,25 @@ def test_numbers_must_come_from_the_filings(answer, evidence, unit, made):
 )
 def test_only_the_unit_is_wrong(answer, text, unit, mended):
     assert mend(answer, [(text, unit)], money_in(text, unit)) == mended
+
+
+@pytest.mark.parametrize(
+    ("answer", "mended"),
+    [
+        ("계약금은 202.39억 원 (2,023,890,000원)입니다.", "계약금은 20.2억 원입니다."),
+        ("상각비는 13.7억 원 (13.71억 원)입니다.", "상각비는 13.7억 원입니다."),
+        ("연구비 (11.2억 원)가 가장 큽니다.", "연구비 (11.2억 원)가 가장 큽니다."),
+    ],
+)
+def test_amount_written_twice(answer, mended):
+    assert mend(answer, [], set()) == mended
+
+
+def test_every_number_has_a_source():
+    shown = [("계약금액 20억 원", None), ("직원 30명", None), ("이사회 결의일 2026년 1월 21일", None)]
+    answer = "2026년 1월 21일에 20억 원을 계약했습니다."
+    assert all_sources(answer, "계약했어?", shown, [0]) == [0, 2]
+    assert all_sources("20억 원입니다.", "계약했어?", shown, [0]) == [0]
 
 
 def test_right_amount_is_not_mended():

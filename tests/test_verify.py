@@ -3,6 +3,7 @@
 import io
 import json
 import zipfile
+from dataclasses import replace
 
 import docx
 import pytest
@@ -17,6 +18,7 @@ from tracer.pipeline.verdict import (
     DIFFERENT,
     NO_EVIDENCE,
     OPINION,
+    OUT_OF_SCOPE,
     OPPOSITE,
     SOURCED,
     UNKNOWN,
@@ -180,10 +182,9 @@ def test_no_related_filing_needs_no_judgement(verify):
 def test_opinion_and_out_of_range(verify):
     results, _ = verify(
         "내년에는 성장이 기대된다.\n3분기 누적 매출은 창사 이래 최대다.",
-        claims(claim("성장이 기대된다", "의견")),
         claims(claim("3분기 누적 매출은 창사 이래 최대다")),
     )
-    assert [r.claims[0].verdict for r in results] == [OPINION, UNKNOWN]
+    assert [r.claims[0].verdict for r in results] == [OUT_OF_SCOPE, UNKNOWN]
 
 
 def test_unknown_evidence_number_is_asked_again(verify):
@@ -394,6 +395,12 @@ def test_sentences_that_cannot_be_checked(verify):
 
 
 def test_reason_with_stray_chinese_is_left_out():
-    assert _readable("화성而不是에 짓지 않는다. 천안에 땅을 샀다.", "천안 용지") == "천안에 땅을 샀다."
-    assert _readable("화성而不是에 짓지 않는다", "천안 용지") == ""
-    assert _readable("제품은 Heat Exchanger 外이다", "Heat Exchanger 外") == "제품은 Heat Exchanger 外이다"
+    assert _readable("화성而不是에 짓지 않는다. 천안에 땅을 샀다.", [chunk("a#p-1", "천안 용지")]) == "천안에 땅을 샀다."
+    assert _readable("화성而不是에 짓지 않는다", [chunk("a#p-1", "천안 용지")]) == ""
+    assert _readable("제품은 Heat Exchanger 外이다", [chunk("a#p-1", "Heat Exchanger 外")]) == "제품은 Heat Exchanger 外이다"
+
+
+def test_wrong_unit_in_the_reason_is_corrected():
+    table = replace(chunk("a#t-1", "건재 | 수출 | 57,286 | 27,627"), unit="백만원")
+    assert _readable("공시에는 수출이 57,286억 원으로 적혀 있습니다.", [table]) == "공시에는 수출이 573억 원으로 적혀 있습니다."
+    assert _readable("공시에는 수출이 572.9억 원으로 적혀 있습니다.", [table]) == "공시에는 수출이 572.9억 원으로 적혀 있습니다."

@@ -158,6 +158,11 @@ class Chunk:
     basis: str = ""  # 연결과 별도 주석이 다 있는 회사면 "연결"이나 "별도"
 
     @property
+    def place(self) -> str:
+        """직접 찾아볼 공시와 위치."""
+        return f"{self.report_name}, {self.toc.rsplit(' > ', 1)[-1]}"
+
+    @property
     def words(self) -> str:
         """색인할 글. 칸을 합친 행 이름은 원문의 첫 줄에만 있어 따로 붙인다."""
         names = dict.fromkeys(n for r in self.rows for n in r.name)

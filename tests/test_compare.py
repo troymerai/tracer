@@ -3,7 +3,7 @@ from decimal import Decimal
 
 import pytest
 
-from tracer.facts.calc import Calculator, Period
+from tracer.facts.calc import Answer, Calculator, Period
 from tracer.facts.compare import (
     Target,
     compare_quantity,
@@ -74,6 +74,8 @@ NINE = Period(2026, 3, True)
         (Target("매출총이익", "금액", NINE), "317억 원", "다름", "전년 값을 씀"),
         (Target("매출액", "금액", NINE), "118.9억 원", "다름", "단위 착오 (10배 작게 씀)"),
         (Target("매출액", "금액", Q3), "500억 원", "다름", ""),
+        (Target("매출액", "금액", Q3), "359.1억 원", "일치", ""),  # 359.17억 원에서 끝자리를 버렸다
+        (Target("매출액", "금액", Q3), "358억 원", "다름", ""),
         (Target("매출액", "금액", Q3), "약 360억 원", "확인 불가", ""),
         (Target("매출액", "금액", Q3), "10%", "확인 불가", ""),
         (Target("매출액", "금액", Period(2020, 4, True)), "10억 원", "확인 불가", ""),
@@ -111,3 +113,13 @@ def test_turn(repo):  # noqa: F811
     target = Target("영업이익", "손익 전환", Period(2024, 2, True))
     assert compare_turn(calc, target, "적자 전환").result == "일치"
     assert compare_turn(calc, target, "흑자 전환").result == "다름"
+
+
+def test_huge_growth_from_rounded_amounts(monkeypatch):
+    calc = Calculator(None, "00000000", "20261225")
+    answer = Answer("영업이익 증가율", NINE, "CFS", Decimal("10988.01"), "%", "", ())
+    monkeypatch.setattr(calc, "growth", lambda *a: answer)
+    target = Target("영업이익", "증가율", NINE)
+    assert compare_quantity(calc, target, parse_quantity("+10,987%")).result == "일치"
+    monkeypatch.setattr("tracer.facts.compare.find_cause", lambda *a: "")
+    assert compare_quantity(calc, target, parse_quantity("+10,887%")).result == "다름"

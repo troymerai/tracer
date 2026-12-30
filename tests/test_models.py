@@ -5,11 +5,13 @@ import socket
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
+import httpx
+import openai
 import pytest
 
 from tracer.config import ConfigError
 from tracer.llm import models
-from tracer.llm.client import SAMPLE_TEMPERATURE, THINK_TOKENS, LLMClient, LLMUnavailable, Reply
+from tracer.llm.client import MAX_LATE, SAMPLE_TEMPERATURE, THINK_TOKENS, LLMClient, LLMTimeout, LLMUnavailable, Reply
 from tracer.llm.models import CHOICES, choose, connect
 from tracer.llm.schemas import Judgement
 
@@ -135,6 +137,20 @@ def test_openai_needs_key_and_uses_fixed_address(settings, monkeypatch):
     assert str(backend._client.base_url) == "https://api.openai.com/v1/"
 
 
+def test_wrong_openai_key_is_named_without_showing_it(settings, monkeypatch):
+    settings["OPENAI_API_KEY"] = "sk-secret"
+    backend = connect(CHOICES["gpt-6-luna"])
+
+    def refuse(**asked):
+        answer = httpx.Response(401, request=httpx.Request("POST", "https://api.openai.com/v1/"))
+        raise openai.AuthenticationError("Incorrect API key provided: sk-secret", response=answer, body=None)
+
+    monkeypatch.setattr(backend._client.chat.completions, "create", refuse)
+    with pytest.raises(LLMUnavailable, match="OPENAI_API_KEY를 확인") as found:
+        backend.complete("", "", "a", {})
+    assert "sk-secret" not in str(found.value)
+
+
 def test_saved_answers_are_separate_for_each_model(tmp_path):
     class Fake:
         def __init__(self, model):
@@ -150,3 +166,27 @@ def test_saved_answers_are_separate_for_each_model(tmp_path):
         LLMClient(backend, cache_dir=tmp_path).ask("judge_v3", "질문", Judgement)
     assert (first.calls, second.calls) == (1, 1)
     assert sorted(p.name for p in tmp_path.iterdir()) == ["Qwen_Qwen3.5-9B", "gpt-6-luna"]
+
+
+def test_one_late_answer_does_not_stop_the_others():
+    class Slow:
+        model, local, late = "느린 모델", True, True
+
+        def complete(self, *args, **more):
+            if self.late:
+                raise LLMTimeout("모델의 답이 너무 늦어 멈춤")
+            return Reply(json.dumps(ANSWER))
+
+    backend = Slow()
+    client = LLMClient(backend, max_calls=100)
+    for i in range(MAX_LATE - 1):
+        with pytest.raises(LLMTimeout):
+            client.ask("judge_v3", f"질문 {i}", Judgement)
+    backend.late = False
+    client.ask("judge_v3", "답을 받는 질문", Judgement)
+    backend.late = True
+    for i in range(MAX_LATE - 1):  # 한 번이라도 답을 받으면 다시 센다
+        with pytest.raises(LLMTimeout):
+            client.ask("judge_v3", f"질문 {i}", Judgement)
+    with pytest.raises(LLMUnavailable):
+        client.ask("judge_v3", "마지막 질문", Judgement)

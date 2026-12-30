@@ -15,12 +15,16 @@ _YEARS = (("재작년", -2), ("지난해", -1), ("작년", -1), ("올해", 0), (
 _SAME = r"(?:지난해|작년|전년)\s*(?:의\s*)?(?:같은\s*(?:기간|분기|때)|동기|이맘때)"
 _BEFORE = re.compile(rf"(?:{_SAME}|지난해|작년|전년)\s*(?:보다|대비|에\s*비해|[과와]\s*비교해)")
 _SAME_TIME = re.compile(rf"{_SAME}(?:에는|에도|에|엔|은|는|의)?")  # 견주는 말이 뒤따르지 않으면 한 해 앞의 값을 묻는 말이다
+_UNTIL = re.compile(
+    r"(?P<year>20\d\d\s*년|올해|금년|작년|지난해|재작년)?\s*(?:들어(?:서)?\s*)?(?<![\d~∼-])(?<![~∼-]\s)(?P<month>1[0-2]|[1-9])\s*월\s*(?:말\s*)?까지(?:의)?"
+)
+PROFIT_ASKED = re.compile(r"흑자|적자")  # "2분기 영업이익은 흑자야?"
 _CHANGED = re.compile(r"증감|변화|변했|변동|달라졌|(?:증가|성장|상승|감소|하락)[율률폭세]|늘|줄|커졌|올랐|떨어졌|전년")
 OPEN = re.compile(r"주당|한\s*주|왜|이유|까닭|때문|원인|어디|어느|어떤|누구|누가|뭐|뭘|무엇|무슨|언제|추이")
 _ASK = WORDS | {
     "얼마", "얼마나", "몇", "알리", "주", "궁금", "어떻", "말하", "가르치", "좀", "금액", "값", "증감", "변화", "변하",
     "변동", "달라지", "퍼센트", "프로", "그럼", "그러면", "그리고", "또", "전년", "대비", "확인", "보이", "알", "싶",
-    "증감률", "성장률", "증가", "감소", "성장", "상승", "하락", "폭", "률", "기간", "최근", "이번", "분기", "알려주", "실적",
+    "증감률", "성장률", "들", "전부", "증가", "감소", "성장", "상승", "하락", "폭", "률", "기간", "최근", "이번", "분기", "알려주", "실적",
 }
 
 
@@ -37,8 +41,12 @@ def read_question(
     summed = "누적" in text
     tokens = scan(text)
     kinds = [t.kind for t in tokens]
-    if set(kinds) - {"항목", "때", "전년", "증가율", "늘", "줄", "기준", "누적"}:
+    if set(kinds) - {"항목", "때", "전년", "증가율", "늘", "줄", "기준", "누적", "손익"}:
         return None
+    # "흑자로 돌아섰어?"는 한 해 전과 견주는 말이다
+    changed = changed or any(
+        t.kind == "손익" and any(t.match.group("turn", "turn2", "keep", "keep2")) for t in tokens
+    )
     items = [t for t in tokens if t.kind == "항목"]
     times = [t for t in tokens if t.kind == "때"]
     follows = changed or times or year_ago or summed or "기준" in kinds
@@ -49,9 +57,8 @@ def read_question(
 
     item = None
     if items:
-        if items[0].match.group("short"):
-            return None  # "영업적자야?"는 금액을 묻는 말이 아니다
-        item = item_name(items[0].match.group("item"))
+        short = items[0].match.group("short")  # "2분기에 영업적자야?"
+        item = item_name({"영업": "영업이익"}.get(short, "당기순이익") if short else items[0].match.group("item"))
     subject = item or before[0]
     metric = "비율" if subject in RATIOS else "증가율" if changed else "금액" if item else None
     period = None
@@ -71,6 +78,17 @@ def read_question(
         kind="수치", item=item, metric=metric, period=_code(period) if period else None,
         basis=basis.group() if basis else None, search=None,
     )
+
+
+def until_month(text: str, fiscal_month: int) -> str:
+    """"9월까지 매출"을 "3분기 누적 매출"로 적는다. 분기가 끝나는 달이 아니면 그대로 둔다."""
+    def quarter(match: re.Match) -> str:
+        count = (int(match["month"]) - fiscal_month) % 12 or 12
+        if count % 3:
+            return match.group()
+        return f"{match['year'] or ('올해' if count == 12 else '')} {'' if count == 12 else f'{count // 3}분기 누적'} "
+
+    return _UNTIL.sub(quarter, text)
 
 
 def in_years(question: str, this_year: int, name: str) -> str:

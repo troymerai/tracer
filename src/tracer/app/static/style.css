@@ -102,6 +102,35 @@ progress{display:block;width:100%;height:10px;accent-color:#c8161d;margin:20px 0
 .src.now{font-weight:700}
 .src.now::after{content:" (오른쪽에 표시 중)";font-weight:400}
 
+/* 표와 그래프 */
+.part{margin:0 0 14px;border:1px solid #ccc;font-size:14px;line-height:1.6}
+.part.on{border-color:#777}
+.part summary{padding:7px 12px;cursor:pointer;font-weight:700}
+.part summary sup{color:#c8161d;margin-left:3px;line-height:0}
+.part .c{margin:0;padding:0 12px 8px;color:#555;font-variant-numeric:tabular-nums}
+.part .tw,.photo .tw{margin:0 12px 8px;max-height:420px;overflow:auto}
+:is(.part,.photo) table{border-collapse:collapse;font-size:12.5px;line-height:1.5;font-variant-numeric:tabular-nums}
+:is(.part,.photo) :is(th,td){padding:2px 6px;text-align:right;font-weight:400;white-space:nowrap;border-bottom:1px solid #e4e4e0}
+:is(.part,.photo) th:first-child{text-align:left}
+:is(.part,.photo) tr:first-child th{color:#555;border-color:#999}
+.part th.group{font-weight:700}
+.part td.same{background:#eef5ec}
+.part td:is(.bad,.maybe){cursor:pointer;font-weight:700}
+.part .tw{position:relative}
+.part td.now{outline:2px solid #1a1a1a;outline-offset:-2px}
+.part td.bad{background:#fbe0e0;color:#a81017}
+.part td.maybe{background:#fdf2cf}
+.fix .claim.now{border-left:4px solid #c8161d;padding-left:10px}
+#parts{font-size:14px;margin-top:10px}
+#parts p{margin:0 0 6px}
+#parts .note{padding-left:10px;border-left:3px solid #999}
+.photo{border:1px solid #888;padding:12px 0;margin:12px 0}
+.photo>:is(b,p,label){margin:0 12px 8px;display:block}
+.photo img{display:block;max-width:calc(100% - 24px);margin:0 12px 10px;border:1px solid #ddd}
+.photo td:focus,.photo th:focus{background:#fff7c9}
+#start .photo .check{font-weight:700}
+#start .photo .check input{display:inline-block;width:18px;height:18px;min-height:0;margin:0 4px 0 0;vertical-align:-3px}
+
 /* 질문 */
 #log{max-width:680px;margin:0 auto;display:flex;flex-direction:column;gap:12px}
 .me,.it{max-width:88%;padding:10px 15px;border-radius:16px;font-size:16px}

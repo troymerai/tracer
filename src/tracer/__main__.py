@@ -18,7 +18,7 @@ from pathlib import Path
 
 from tracer.config import DATA_DIR, ConfigError, load_api_key
 from tracer.dart_core.client import DartClient, DartError
-from tracer.dart_core.companies import CompanyNotFound, find_company
+from tracer.dart_core.companies import CompanyNotFound, find_company, listed_names
 from tracer.dart_core.sync import Unsupported, sync_company
 from tracer.facts.calc import RATIOS, Answer, Calculator, NotFound, parse_period
 from tracer.facts.compare import Target, look_up
@@ -60,10 +60,11 @@ def main() -> int:
     app.add_argument("--port", type=int, default=8600)
     app.add_argument("--no-open", action="store_true", help="브라우저를 열지 않는다")
     commands.add_parser("label", help="라벨 검수 화면 열기")
+    commands.add_parser("grade", help="답을 채점하는 화면 열기")
     args = parser.parse_args()
     run = {
         "sync": run_sync, "parse": run_parse, "unread": run_unread, "show": run_show, "verify": run_verify,
-        "app": run_app, "label": run_label,
+        "app": run_app, "label": run_label, "grade": run_grade,
     }
     return run[args.command](args)
 
@@ -86,14 +87,24 @@ def run_app(args) -> int:
 
 
 def run_label(args) -> int:
+    return open_page("label.py", 8601)
+
+
+def run_grade(args) -> int:
+    return open_page("grade.py", 8602)
+
+
+def open_page(name: str, port: int) -> int:
     import subprocess
 
-    page = Path(__file__).with_name("app") / "label.py"
+    page = Path(__file__).with_name("app") / name
     command = [sys.executable, "-m", "streamlit", "run", str(page)]
     options = {
-        "server.address": "localhost", "server.port": 8601, "server.showEmailPrompt": "false",
+        "server.address": "localhost", "server.port": port, "server.showEmailPrompt": "false",
         "browser.gatherUsageStats": "false", "client.toolbarMode": "viewer",
+        "logger.hideWelcomeMessage": "true",  # 화면에 뜨는 영어 안내 창도 함께 없어진다
     }
+    print(f"http://localhost:{port} 화면을 엽니다. 끝내려면 Ctrl+C를 누르세요.", flush=True)
     return subprocess.call(command + [f"--{name}={value}" for name, value in options.items()])
 
 
@@ -120,7 +131,8 @@ def run_verify(args) -> int:
         if not reranker:
             print(OFF)
         searcher = Searcher(load_chunks(repo, args.stock_code, args.as_of), rerank=reranker)
-        Verifier(Calculator(repo, corp_code, args.as_of), searcher, llm).run(text, print_sentence)
+        calc = Calculator(repo, corp_code, args.as_of)
+        Verifier(calc, searcher, llm, listed_names(DATA_DIR)).run(text, print_sentence)
     except (ConfigError, DraftError, LLMUnavailable, NotFound, OSError) as error:
         print(error, file=sys.stderr)
         return 1

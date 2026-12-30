@@ -436,7 +436,7 @@ def test_unchanged_is_against_a_change():
 
 @pytest.mark.parametrize(
     ("text", "verdict"),
-    [("장비는 고객이 믿고 찾는 제품이다.", OPINION), ("장비는 큰 인기를 끌 것이다.", OPINION), ("동인기연은 장비를 만든다.", NO_EVIDENCE)],
+    [("장비는 고객이 믿고 찾는 제품이다.", OPINION), ("장비는 널리 사랑받는다.", OPINION), ("동인기연은 장비를 만든다.", NO_EVIDENCE)],
 )
 def test_loved_products_are_opinions(repo, searcher, text, verdict):  # noqa: F811
     class Backend(Votes):

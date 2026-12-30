@@ -7,9 +7,8 @@ import zlib
 import pypdf
 import pytest
 
-from tracer.drafts.extract import DraftError, extract_text
+from tracer.drafts.extract import DraftError, extract_text, read_draft
 from tracer.drafts.hwp import CONTROL, LIST, PARAGRAPH, TABLE, TEXT, read_records
-from tracer.drafts.pdf import join_lines
 
 
 def record(tag, level, data=b""):
@@ -109,6 +108,13 @@ def test_hwp_keeps_order_and_leaves_out_notes():
     ]
 
 
+def test_what_was_not_read_is_said():
+    notes = read_draft("초안.hwp", hwp(FIRST)).notes
+    assert any("읽지 못했습니다" in n for n in notes) or any("표 안의 숫자는 대조하지 않습니다" in n for n in notes)
+    assert notes[-1] == "PDF로 저장해서 올리면 표의 숫자까지 대조합니다"
+    assert read_draft("초안.hwp", hwp(paragraph(0, "글만 있다."))).notes == []
+
+
 def test_hwp_is_known_by_content_not_name():
     body = hwp(paragraph(0, "이름만 hwpx다."))
     assert extract_text("초안.hwpx", body) == "이름만 hwpx다."
@@ -139,24 +145,6 @@ def test_hwp_unpacked_size_is_limited(monkeypatch):
     monkeypatch.setattr("tracer.drafts.hwp.MAX_UNPACKED", 1000)
     with pytest.raises(DraftError, match="너무 큰"):
         extract_text("a.hwp", hwp(paragraph(0, "가" * 5000)))
-
-
-LONG = "회사는 북미 고객사와 신규 공급계약을 체결했고 내년에는 차세대 배터리 장비가"
-
-
-def test_broken_lines_are_joined():
-    # 줄 끝 빈칸이 남는 PDF(Word)와 남지 않는 PDF(브라우저)
-    assert join_lines(["제목 ", LONG + " ", "실적을 이끈다. ", "다음 제목 "]) == (
-        f"제목\n{LONG} 실적을 이끈다.\n다음 제목"
-    )
-    assert join_lines([LONG, "실적을 이끈다."]) == f"{LONG} 실적을 이끈다."
-    assert join_lines([LONG + " 2025", "년에 끝난다."]) == f"{LONG} 2025년에 끝난다."
-
-
-def test_rows_and_bullets_stay_apart():
-    row = "매출액 1,234 1,345 1,456 1,567 1,678 1,789"
-    assert join_lines([row, row]) == f"{row}\n{row}"
-    assert join_lines([LONG, "- 다음 항목"]) == f"{LONG}\n- 다음 항목"
 
 
 def blank_pdf(password=""):

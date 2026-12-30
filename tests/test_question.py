@@ -2,7 +2,7 @@
 
 import pytest
 
-from tracer.chat.question import about_a_part, read_question
+from tracer.chat.question import about_a_part, read_question, until_month
 from tracer.facts.calc import Period
 
 LATEST = Period(2026, 3, True)
@@ -57,3 +57,19 @@ def test_left_to_the_model(question):
 )
 def test_part_of_the_company(question, part):
     assert about_a_part(question, "엠플러스") is part
+
+
+@pytest.mark.parametrize(
+    ("question", "month", "wanted"),
+    [
+        ("9월까지 매출은?", 12, "3분기 누적"), ("6월까지 영업이익은?", 12, "2분기 누적"), ("9월까지 매출은?", 3, "2분기 누적"),
+        ("5월까지 매출은?", 12, "5월까지"), ("12월까지 매출은?", 12, "올해"),
+    ],
+)
+def test_until_a_month_is_a_quarter(question, month, wanted):
+    assert wanted in until_month(question, month)
+
+
+@pytest.mark.parametrize("question", ["3분기 영업이익은 흑자야?", "영업적자 났어?", "영업이익이 흑자로 돌아섰어?"])
+def test_profit_or_loss_is_read_without_a_model(question):
+    assert read(question).item == "영업이익"

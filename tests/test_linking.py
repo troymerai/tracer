@@ -77,7 +77,7 @@ def test_two_changes_in_one_sentence():
     assert found.text == "2026년 1~9월 이익은 줄었고 2026년 배당도 없었다."
     assert found.back("이익은 줄었고") == "이익은 줄었고"
     assert found.back("2026년 배당도 없었다") == "올해 배당도 없었다"
-    assert len(found.notes) == 2
+    assert len(found.notes_for(found.original)) == 2
 
 
 def test_nothing_before():
@@ -165,3 +165,32 @@ def test_many_sentences_read_the_filings_at_once(repo):  # noqa: F811
     text = "\n".join(f"2026년 {q}분기 {item}은 늘었다." for q in (1, 2, 3) for item in ("매출", "영업이익", "순이익") * 8)
     results = Verifier(Calculator(repo, MPLUS, "20261225"), Searcher(CHUNKS), LLMClient(SlowBackend())).run(text)
     assert all(r.claims[0].verdict for r in results)
+
+
+def test_quarter_without_a_year_is_the_filed_one():
+    last = Period(2026, 2, False)
+    read = [x.text for x in link(["상반기 매출은 늘었다.", "4분기 매출은 늘었다."], 12, 2026, last)]
+    assert read[0] == "2026년 상반기 매출은 늘었다."
+    assert link(["3분기 매출은 늘었다."], 12, 2026, last)[0].text == "3분기 매출은 늘었다."
+    assert link(["2025년 매출은 줄었다.", "2분기 매출도 줄었다."], 12, 2026, last)[1].text == "2025년 2분기 매출도 줄었다."
+
+
+def test_note_stays_with_its_own_part():
+    [found] = link(["1분기 매출은 174억 원, 2분기 매출은 239억 원이다."], 12, 2026, Period(2026, 3, False))
+    assert len(found.notes_for("1분기 매출은 174억 원")) == 1
+    assert not found.notes_for("2분기 매출은 239억 원")
+    assert len(found.notes_for("매출은 174억 원")) == 1
+
+
+@pytest.mark.parametrize(
+    ("text", "filed", "read"),
+    [
+        ("4분기 매출액은 3,000억 원으로 예상된다.", Period(2026, 3, False), "2026년 4분기 매출액은 3,000억 원으로 예상된다."),
+        ("1분기 매출액은 늘어날 전망이다.", Period(2025, 4, False), "2026년 1분기 매출액은 늘어날 전망이다."),
+        ("4분기 매출액은 3,000억 원이었다.", Period(2026, 3, False), "2025년 4분기 매출액은 3,000억 원이었다."),
+        ("3분기 매출액이 늘어 4분기도 좋을 전망이다.", Period(2026, 3, False), "2025년 3분기 매출액이 늘어 4분기도 좋을 전망이다."),
+    ],
+)
+def test_expected_quarter_is_the_one_not_filed_yet(text, filed, read):
+    linked = link(["2025년 매출액은 1조 원이었다.", text], 12, 2026, filed)
+    assert linked[1].text == read
