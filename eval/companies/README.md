@@ -85,5 +85,6 @@ Tracer의 답이 틀렸거나 문항을 만들기 어렵다는 이유로는 바�
 | `more80.csv` | 10곳 | | `data/more80` |
 | `more90.csv` | 10곳 | | `data/more90` |
 | `more100.csv` | 10곳 | | `data/more100` |
+| `more110.csv` | 10곳 | | `data/more110` |
 
 확인용 회사의 공시는 고칠 때 보지 않는다. 어떤 문장 묶음에 썼는지는 `eval/labels/more25.md`에 있다.

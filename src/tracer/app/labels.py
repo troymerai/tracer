@@ -104,6 +104,10 @@ SETS = {
         "열한 번째로 뽑은 회사 10곳 141문항", LABELS / "dev141.json",
         DATA_DIR / "labels" / "dev141_ai.json", DATA_DIR / "more100",
     ),
+    "dev129": ItemSet(
+        "열두 번째로 뽑은 회사 10곳 129문항", LABELS / "dev129.json",
+        DATA_DIR / "labels" / "dev129_ai.json", DATA_DIR / "more110",
+    ),
     "confirm102": ItemSet(
         "마지막 확인용 15곳 102문항", LABELS / "confirm102.json",
         DATA_DIR / "labels" / "confirm102_ai.json", DATA_DIR / "more25", frozen="confirm102",

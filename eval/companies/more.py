@@ -2,7 +2,7 @@
 
 uv run python -m eval.companies.more pick     뽑기
 uv run python -m eval.companies.more fetch    받기 (OpenDART 약 1,800번 호출, 20분쯤)
-uv run python -m eval.companies.more pick --set more10    고칠 때 볼 회사 10곳을 더 뽑기 (more40부터 more100까지와 fetch도 같다)
+uv run python -m eval.companies.more pick --set more10    고칠 때 볼 회사 10곳을 더 뽑기 (more40부터 more110까지와 fetch도 같다)
 uv run python -m eval.companies.more pick --set more20    고칠 때 볼 10곳과 다음 확인용 10곳을 더 뽑기 (more30도 같다)
 
 평가 30곳과 예비 회사, 개발과 연습에 쓴 회사는 뺀다. 업종군마다 고칠 때 볼 회사(dev) 1곳과
@@ -25,7 +25,7 @@ from tracer.pipeline.fetch import fetch_company
 from tracer.store.repo import Repo
 
 SEED = 20261230
-SETS = ["more25", "more10", "more20", "more30", "more40", "more50", "more60", "more70", "more80", "more90", "more100"]  # 뽑은 차례
+SETS = ["more25", "more10", "more20", "more30", "more40", "more50", "more60", "more70", "more80", "more90", "more100", "more110"]  # 뽑은 차례
 FIELDS = ("use", "stock_code", "name", "market", "industry", "size", "fiscal_month", "statements")
 SEEN = {"259630", "290670", "004310", "092440", "005180", "263750", "013580"}
 
@@ -54,7 +54,7 @@ def pick(name: str) -> int:
         used += read(f"{before}.csv")
     seen = SEEN | {r["stock_code"] for r in used}
     rows = draw(read("frame.csv"), seen, SEED + turn)
-    if name in ("more10", "more40", "more50", "more60", "more70", "more80", "more90", "more100"):
+    if name in ("more10", "more40", "more50", "more60", "more70", "more80", "more90", "more100", "more110"):
         rows = [r for r in rows if r["use"] == "dev"]
     if name in ("more20", "more30"):
         rows = rows[: 2 * len(INDUSTRIES)]
