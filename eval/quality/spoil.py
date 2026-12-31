@@ -3,11 +3,14 @@
 import json
 import random
 import re
+from collections import Counter
 from pathlib import Path
 
 from eval.quality.judge import can_judge
+from tracer.config import DATA_DIR
 
 DROPPED = Path(__file__).with_name("dropped.json")  # 두 가지를 물은 질문에 하나만 답한 것
+KEPT = DATA_DIR / "quality" / "spoiled.json"
 EACH = 15
 # 망가뜨린 방법과, 점수가 내려가야 하는 항목
 KINDS = {"숫자 바꿈": "grounded", "없는 말 덧붙임": "grounded", "다른 질문의 답": "fit", "일부 뺌": "complete"}
@@ -23,8 +26,29 @@ _NUMBER = re.compile(r"(?<![\d.,A-Za-z])\d[\d,]*(?:\.\d+)?(?!\s*(?:[~∼-]\s*\d+
 
 
 def with_spoiled(rows: list[dict]) -> list[dict]:
-    """채점관에게 줄 것. 진짜 답과, 그중 맞은 답을 망가뜨린 것."""
-    return [*rows, *spoil([r for r in rows if can_judge(r)])]
+    """채점관에게 줄 것. 진짜 답과, 그중 맞은 답을 망가뜨린 것.
+
+    전에 망가뜨린 답은 원래 답이 그대로면 다시 쓴다. 답 하나가 바뀔 때마다 모두 새로 채점하지 않게 하려는 것이다.
+    """
+    able = [r for r in rows if can_judge(r)]
+    now = {r["id"]: r for r in able}
+    saved = json.loads(KEPT.read_text(encoding="utf-8")) if KEPT.exists() else []
+    found = [_changed(now[s["of"]], s["kind"], s["answer"]) for s in saved if s["of"] in now and now[s["of"]]["answer"] == s["was"]]
+    count, used = Counter(r["spoiled"] for r in found), {r["id"] for r in found}
+    for row in spoil(able):
+        if count[row["spoiled"]] < EACH and row["id"] not in used:
+            found.append(row)
+            count[row["spoiled"]] += 1
+    return [*rows, *found]
+
+
+def keep(rows: list[dict]) -> None:
+    """망가뜨린 답을 적어 둔다. rows는 with_spoiled가 준 것."""
+    answers = {r["id"]: r["answer"] for r in rows}
+    saved = [{"of": base, "kind": r["spoiled"], "was": answers[base], "answer": r["answer"]}
+             for r in rows if r.get("spoiled") and (base := r["id"].partition("~")[0])]
+    KEPT.parent.mkdir(parents=True, exist_ok=True)
+    KEPT.write_text(json.dumps(saved, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
 def spoil(rows: list[dict]) -> list[dict]:

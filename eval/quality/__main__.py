@@ -54,6 +54,7 @@ def run(args) -> None:
         save("reports", {"made": reports.score_made(llm, rerank), "changed": reports.score_changed_cells(),
                          "said_wrong": reports.score_labelled()})
     items = spoil.with_spoiled(load("answers") or [])
+    spoil.keep(items)
     human.make_items(items)
     items += human.changed_since(items)
     if args.gpt:

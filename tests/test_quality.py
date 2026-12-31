@@ -127,6 +127,20 @@ def test_spoiled_answers_differ_from_the_original(monkeypatch, tmp_path):
     assert len({r["id"].partition("~")[0] for r in found}) == 45
 
 
+def test_spoiled_answers_stay_when_another_answer_changes(monkeypatch, tmp_path):
+    monkeypatch.setattr(spoil, "DROPPED", tmp_path / "none.json")
+    monkeypatch.setattr(spoil, "KEPT", tmp_path / "spoiled.json")
+    rows = [row(n, evidence=[f"a#t-{n}"], answer=f"직원은 {n + 100}명입니다.") for n in range(1, 60)]
+    first = spoil.with_spoiled(rows)
+    spoil.keep(first)
+    made = {r["id"]: r["answer"] for r in first if r.get("spoiled")}
+    gone = next(iter(made)).partition("~")[0]
+    wrong = next(r["id"] for r in rows if not any(i.startswith(r["id"] + "~") for i in made))
+    later = [r | {"answer": "직원은 7명입니다."} if r["id"] == gone else r | {"code": {"right": False}} if r["id"] == wrong else r for r in rows]
+    again = {r["id"]: r["answer"] for r in spoil.with_spoiled(later) if r.get("spoiled")}
+    assert len(again) == len(made) and {i for i in made if again.get(i) != made[i]} == {i for i in made if i.partition("~")[0] == gone}
+
+
 def test_changed_number_is_far_from_the_old_one():
     dice = random.Random(0)
     for text in ("1,234", "-45", "12.5%", "7", "88"):
