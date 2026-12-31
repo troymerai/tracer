@@ -1,0 +1,22 @@
+[
+  {"folder": "", "kind": "수치", "stock_code": "004310", "question": "3분기 매출은?"},
+  {"folder": "", "kind": "수치", "stock_code": "004310", "question": "작년 영업이익은 얼마야?"},
+  {"folder": "", "kind": "수치", "stock_code": "004310", "question": "3분기 판관비는 얼마야?"},
+  {"folder": "", "kind": "수치", "stock_code": "004310", "question": "3분기 누적 매출은 작년보다 얼마나 늘었어?"},
+  {"folder": "", "kind": "수치", "stock_code": "005180", "question": "3분기 영업이익은?"},
+  {"folder": "", "kind": "수치", "stock_code": "005180", "question": "작년 매출 알려줘"},
+  {"folder": "", "kind": "수치", "stock_code": "005180", "question": "올해 들어 9월까지 매출은 모두 얼마야?"},
+  {"folder": "", "kind": "수치", "stock_code": "005180", "question": "상반기 영업이익 알려줘"},
+  {"folder": "", "kind": "수치", "stock_code": "009420", "question": "2025년 매출은?"},
+  {"folder": "more80", "kind": "글", "stock_code": "001020", "question": "페이퍼코리아 주식병합은 몇 대 몇이야?"},
+  {"folder": "more80", "kind": "글", "stock_code": "001020", "question": "국내 거래처 중에 어디 매출 비중이 가장 커?"},
+  {"folder": "more80", "kind": "글", "stock_code": "001020", "question": "페이퍼코리아 본사는 어디에 있어?"},
+  {"folder": "more80", "kind": "글", "stock_code": "001020", "question": "직원들 평균 근속연수는 몇 년이야?"},
+  {"folder": "more80", "kind": "글", "stock_code": "024830", "question": "세원물산 제품은 주로 어디에 팔려?"},
+  {"folder": "more80", "kind": "글", "stock_code": "024830", "question": "세원물산 최대주주가 누구야?"},
+  {"folder": "more80", "kind": "글", "stock_code": "024830", "question": "2025년 결산 배당은 한 주에 얼마였어?"},
+  {"folder": "more80", "kind": "글", "stock_code": "031820", "question": "아이티센씨티에스 주식병합 비율이 어떻게 돼?"},
+  {"folder": "more80", "kind": "글", "stock_code": "042940", "question": "철근 가격이 2026년에 얼마나 올랐어?"},
+  {"folder": "more80", "kind": "글", "stock_code": "042940", "question": "임실 정주활력센터 공사 금액은 얼마야?"},
+  {"folder": "more80", "kind": "글", "stock_code": "042940", "question": "상지건설이 피고인 소송은 몇 건이야?"}
+]
