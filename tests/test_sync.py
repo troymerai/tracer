@@ -4,6 +4,7 @@ import io
 import json
 import logging
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 
 import httpx
@@ -200,6 +201,15 @@ def test_broken_zip_is_retried():
     client = DartClient(KEY, min_interval=0, transport=transport, sleep=lambda s: None)
     assert client.get_zip("document.xml", rcept_no="1")[:2] == b"PK"
     assert client.calls == 2
+
+
+def test_calls_made_together_still_keep_the_interval():
+    waits = []
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, json={"status": "000"}))
+    client = DartClient(KEY, min_interval=10, transport=transport, sleep=waits.append)
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(lambda i: client.get_json("list.json"), range(4)))
+    assert [round(w) for w in sorted(waits)] == [10, 20, 30]
 
 
 def test_company_name_must_be_unique(run):

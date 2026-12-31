@@ -13,6 +13,7 @@ import json
 import os
 import re
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -28,6 +29,8 @@ FS_DIVS = ("CFS", "OFS")  # 연결, 별도
 # 접수 직후에는 원문이나 재무제표가 아직 안 올라왔을 수 있다.
 # 접수하고 이만큼 지난 뒤에도 없을 때만 "없음"으로 확정한다.
 SETTLE = timedelta(days=7)
+
+TOGETHER = 4  # 함께 받는 수. 1분에 몇 번 부르는지는 DartClient가 따로 지킨다
 
 Step = Callable[[str, int, int], None]  # (하는 일, 끝낸 수, 전체 수)
 
@@ -48,6 +51,14 @@ class SyncResult:
     financials: int = 0
     no_data: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+
+    def part(self) -> "SyncResult":
+        """함께 받는 일마다 따로 적는 빈 기록. 끝나면 add로 모은다."""
+        return SyncResult(self.company, self.folder, self.fiscal_month)
+
+    def add(self, part: "SyncResult") -> None:
+        for name in ("new_filings", "documents", "xbrl", "financials", "no_data", "warnings"):
+            setattr(self, name, getattr(self, name) + getattr(part, name))
 
 
 def now() -> datetime:
@@ -125,11 +136,33 @@ def sync_company(
     result.fiscal_month = month or int(info["acc_mt"])
 
     report(f"{company.name}({company.stock_code}) 공시 {len(result.items)}건")
-    for done, item in enumerate(result.items):
-        step("공시를 받는 중입니다", done, len(result.items))
-        _sync_filing(client, folder, item, today, result, report)
+    _together(
+        result, result.items, "공시를 받는 중입니다", step,
+        lambda item, part: _sync_filing(client, folder, item, today, part, report),
+    )
     _sync_financials(client, folder, company, today, result, report, step)
     return result
+
+
+def _together(result: SyncResult, items: list, text: str, step: Step, work) -> None:
+    """몇 개씩 함께 받는다. 하나가 실패하거나 멈추라고 하면 시작하지 않은 것은 받지 않는다."""
+    def one(item) -> SyncResult:
+        part = result.part()
+        work(item, part)
+        return part
+
+    step(text, 0, len(items))
+    with ThreadPoolExecutor(TOGETHER) as pool:
+        waiting = [pool.submit(one, item) for item in items]
+        try:
+            for done, future in enumerate(as_completed(waiting), 1):
+                future.result()
+                step(text, done, len(items))
+        except BaseException:
+            pool.shutdown(wait=False, cancel_futures=True)
+            raise
+    for future in waiting:
+        result.add(future.result())
 
 
 def check_supported(
@@ -258,8 +291,8 @@ def _sync_financials(client, folder, company, today, result, report, step) -> No
         # API의 사업연도는 결산월과 상관없이 보고서명에 적힌 해다. 목록은 접수번호 순서다.
         latest[(name.year, REPORT_CODES[quarter])] = item
 
-    for done, ((year, code), item) in enumerate(sorted(latest.items())):
-        step("재무제표를 받는 중입니다", done, len(latest))
+    def one(wanted, result) -> None:
+        (year, code), item = wanted
         for fs_div in FS_DIVS:
             stem = f"{year}_{code}_{fs_div}"
             path = folder / "financials" / f"{stem}.json"
@@ -293,6 +326,8 @@ def _sync_financials(client, folder, company, today, result, report, step) -> No
             write_json(meta_path, meta)
             result.financials += 1
             report(f"  재무제표 {stem}")
+
+    _together(result, sorted(latest.items()), "재무제표를 받는 중입니다", step, one)
 
 
 def _archive(path: Path, meta_path: Path) -> None:

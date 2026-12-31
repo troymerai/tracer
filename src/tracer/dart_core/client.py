@@ -7,6 +7,7 @@
 import io
 import json
 import logging
+import threading
 import time
 import zipfile
 from collections.abc import Callable
@@ -50,7 +51,8 @@ class DartClient:
         self._min_interval = min_interval
         self._max_attempts = max_attempts
         self._sleep = sleep
-        self._last = 0.0
+        self._next = 0.0  # 다음 요청을 보내도 되는 때
+        self._lock = threading.Lock()
         self._http = httpx.Client(base_url=BASE_URL, timeout=60, transport=transport)
         self.calls = 0
 
@@ -70,11 +72,7 @@ class DartClient:
         for attempt in range(self._max_attempts):
             if attempt:
                 self._sleep(2**attempt)
-            wait = self._last + self._min_interval - time.monotonic()
-            if wait > 0:
-                self._sleep(wait)
-            self._last = time.monotonic()
-            self.calls += 1
+            self._wait_turn()
 
             try:
                 response = self._http.get(endpoint, params={"crtfc_key": self._key, **params})
@@ -108,6 +106,16 @@ class DartClient:
 
         # 원래 예외를 이어 붙이면 주소 속 인증키가 드러날 수 있어 문구만 남긴다.
         raise DartError("연결", f"응답을 받지 못했습니다 ({problem})", endpoint)
+
+    def _wait_turn(self) -> None:
+        """여럿이 함께 불러도 min_interval마다 하나씩만 보낸다."""
+        with self._lock:
+            self.calls += 1
+            now = time.monotonic()
+            turn = max(now, self._next)
+            self._next = turn + self._min_interval
+        if turn > now:
+            self._sleep(turn - now)
 
     def _log(self, endpoint: str, params: dict, status: str, size: int) -> None:
         if self._on_call:
