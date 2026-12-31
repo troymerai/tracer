@@ -5,6 +5,7 @@
 
 import sqlite3
 import threading
+import time
 import uuid
 from collections import OrderedDict
 from concurrent.futures import Future
@@ -23,6 +24,7 @@ from pydantic import BaseModel, Field
 from tracer.app import views
 from tracer.app.fetching import Busy, Fetcher, connect_dart
 from tracer.app.forms import ChartForm, TableForm, draft_form, marked_lines
+from tracer.app.pace import Pace, left
 from tracer.chat.answer import Company, Subject, ask
 from tracer.config import DATA_DIR, ConfigError
 from tracer.dart_core.client import DartError
@@ -78,13 +80,18 @@ class Stopped(Exception):
 class Job:
     total: int
     step: str = "공시를 읽는 중입니다"
-    done: int = 0
     error: str = ""
     result: dict | None = None
+    began: float = 0  # 문장을 대조하기 시작한 때
+    ends: list[float] = field(default_factory=list)  # 끝난 문장마다, 시작하고 몇 초 뒤였는지. 제목은 세지 않는다
+    usual: float | None = None  # 이 모델이 평소보다 몇 배 걸리는지
     pieces: list[dict] = field(default_factory=list)  # 초안의 조각. 문장이 끝날 때마다 결과로 바뀐다
     finished: list[int] = field(default_factory=list)  # 끝난 차례대로, 몇 번째 조각인지
     showing: bool = False  # 보여 줄 만한 결과가 하나라도 나왔는지
     stop: threading.Event = field(default_factory=threading.Event)
+
+    def time_left(self) -> str:
+        return left(self.total, [*self.ends], time.monotonic() - self.began if self.began else 0, self.usual)
 
     def part(self, seen: int) -> dict | None:
         """지금까지 나온 결과. seen은 화면이 받아 간 문장 수다. 처음(-1)이면 전부, 아니면 그 뒤에 끝난 것만 준다."""
@@ -166,6 +173,7 @@ def create_app(
     library = Library(data_dir)
     jobs: OrderedDict[str, Job] = OrderedDict()
     fetcher = Fetcher(data_dir, library.repo, connect_dart, library.fetched)
+    pace = Pace()
 
     @app.middleware("http")
     async def only_this_pc(request: Request, call_next):
@@ -236,9 +244,11 @@ def create_app(
             ready = library.companies(repo)
         finally:
             repo.close()
+        count = sum(not is_heading(s.text) for s in split_sentences(draft.text))
         return {
             "company": company_view(found.company, ready) if found.company else None,
             "maybe": [company_view(c, ready) for c in found.maybe],
+            "times": {c.name: pace.before(c.name, c.local, count) for c in CHOICES.values()} if count else {},
         }
 
     @app.post("/api/companies/{code}/open")
@@ -309,12 +319,13 @@ def create_app(
         each = LOCAL_CALLS_PER_SENTENCE if backend.local else CALLS_PER_SENTENCE
         llm = LLMClient(backend, max_calls=max(1, sentences) * each)
         job_id, job = uuid.uuid4().hex, Job(total=max(1, sentences))
+        job.usual = pace.usual(wanted.model, backend.local)
         jobs[job_id] = job
         while len(jobs) > KEPT_JOBS:
             _, old = jobs.popitem(last=False)
             old.stop.set()
         threading.Thread(
-            target=run_job, args=(library, job, wanted, text, marks, llm), daemon=True
+            target=run_job, args=(library, pace, job, wanted, text, marks, llm), daemon=True
         ).start()
         return {"id": job_id}
 
@@ -325,7 +336,7 @@ def create_app(
             raise HTTPException(404, "대조 결과가 없습니다. 다시 시작해 주세요.")
         error, result = job.error, job.result  # 끝났는지 먼저 보아야 마지막 문장을 빠뜨리지 않는다
         return {
-            "step": job.step, "done": job.done, "total": job.total,
+            "step": job.step, "done": len(job.ends), "total": job.total, "left": job.time_left(),
             "part": job.part(seen), "error": error, "result": result,
         }
 
@@ -415,7 +426,7 @@ def company_view(company: Listed, ready: dict[str, str]) -> dict:
 
 
 def run_job(
-    library: Library, job: Job, wanted: Verification, text: str, marks: dict, llm: LLMClient
+    library: Library, pace: Pace, job: Job, wanted: Verification, text: str, marks: dict, llm: LLMClient
 ) -> None:
     repo = library.repo()
 
@@ -425,7 +436,8 @@ def run_job(
         place, counted = places[result.sentence.number - 1], not is_heading(result.sentence.text)
         job.pieces[place] = views.sentence_view(repo, result)
         job.finished.append(place)
-        job.done += counted
+        if counted:
+            job.ends.append(time.monotonic() - job.began)
         # 모델이 꺼져 모든 문장을 대조하지 못했으면 결과 대신 까닭만 보여 준다
         job.showing = job.showing or counted and not result.problem
 
@@ -449,10 +461,13 @@ def run_job(
         job.step = "문장을 공시와 비교하는 중입니다"
         job.pieces, places = views.draft_pieces(text, split_sentences(text, marks), parts)
         job.showing = bool(parts)
+        job.began = time.monotonic()
         results = Verifier(calc, searcher, llm, listed_names(library.data_dir)).run(text, report, marks)
         if results and all(r.problem for r in results):
             job.error = results[0].problem
             return
+        if sum(bool(r.problem) for r in results) * 10 <= len(results):  # 도중에 모델이 꺼지면 빨리 끝난 것처럼 보인다
+            pace.learn(wanted.model, job.ends, time.monotonic() - job.began)
         cost = llm.usage.cost(llm.backend.model)
         job.result = {
             "pieces": job.pieces,

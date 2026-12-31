@@ -87,4 +87,6 @@ def test_page_finds_the_company(page):  # noqa: F811
     company = answer.json()["company"]
     assert (company["code"], company["name"], company["ready"]) == ("111111", "시험회사", False)
     nothing = page.post("/api/drafts/company", json={"text": "매출이 늘었다."})
-    assert nothing.json() == {"company": None, "maybe": []}
+    assert (nothing.json()["company"], nothing.json()["maybe"]) == (None, [])
+    # 재 본 적이 없는 GPT의 시간은 지어내지 않는다
+    assert nothing.json()["times"] == {"gpt-6-luna": "", "qwen3.5-9b": "1문장이면 보통 20초쯤 걸립니다."}

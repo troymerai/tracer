@@ -256,8 +256,9 @@ async function start() {
   watch(job);
 }
 function progress(state) {
-  $('going').textContent = `대조하는 중 (${state.done ?? 0}/${state.total ?? 0})`;
-  $('wt').textContent = state.done ? `${state.step} (${state.done}/${state.total})` : state.step;
+  const left = state.left ? `, ${state.left}` : '';
+  $('going').textContent = `대조하는 중 (${state.done ?? 0}/${state.total ?? 0})${left}`;
+  $('wt').textContent = `${state.step}${state.done ? ` (${state.done}/${state.total})` : ''}${left}`;
   if (state.done) {
     $('pg').max = state.total;
     $('pg').value = state.done;
@@ -749,6 +750,7 @@ let byHand = false; // 이 초안의 회사는 사람이 골랐다
 let auto = ''; // 자동으로 찾아서 고른 회사
 let queued = false; // 공시를 다 받으면 대조를 시작한다
 let typing = 0;
+let times = {}; // 모델마다, 이 초안을 대조하는 데 걸릴 시간
 // 초안의 회사가 정해지지 않았거나, 채팅에서 다른 회사로 바꾸어 두었다.
 const asking = () => Boolean(guess && (!guess.found || guess.found.code !== company?.code));
 
@@ -756,24 +758,30 @@ function findCompany() {
   const text = $('txt').value;
   clearTimeout(typing);
   typing = 0;
-  if (byHand) return;
   if (!text.trim()) {
     guess = looking = null;
+    times = {};
+    drawModel();
     return drawCompany();
   }
-  const mine = looking = post('/api/drafts/company', { text })
-    .catch(error => ({ maybe: [], problem: error.message }))
-    .then(({ company: found, maybe, problem }) => {
-      if (looking !== mine) return; // 그사이 초안이 바뀌었거나 사람이 골랐다
-      looking = null;
-      guess = { found, maybe, problem };
-      if (found && found.code !== company?.code) {
-        choose(found);
-        auto = found.code;
-      } else {
-        drawCompany();
-      }
-    });
+  const answer = post('/api/drafts/company', { text }).catch(error => ({ maybe: [], problem: error.message }));
+  answer.then(found => {
+    if (text !== $('txt').value) return; // 그사이 초안이 바뀌었다
+    times = found.times ?? {};
+    drawModel();
+  });
+  if (byHand) return;
+  const mine = looking = answer.then(({ company: found, maybe, problem }) => {
+    if (looking !== mine) return; // 그사이 초안이 바뀌었거나 사람이 골랐다
+    looking = null;
+    guess = { found, maybe, problem };
+    if (found && found.code !== company?.code) {
+      choose(found);
+      auto = found.code;
+    } else {
+      drawCompany();
+    }
+  });
 }
 function pickCompany(picked) {
   byHand = Boolean($('txt').value.trim());
@@ -994,7 +1002,7 @@ function companyState() {
   return box;
 }
 const OLD_ONES = '예전에 받아 둔 공시로는 지금도 대조하고 물어볼 수 있습니다.';
-const FIRST_TIME = '처음 보는 회사라 최근 3년 공시를 모두 받습니다. Tracer를 켜 둔 명령 창만 닫지 않으면 브라우저를 닫아도 계속 받습니다.';
+const FIRST_TIME = '처음 보는 회사라 최근 3년 공시를 모두 받습니다. 보통 10~20초 걸립니다. Tracer를 켜 둔 명령 창만 닫지 않으면 브라우저를 닫아도 계속 받습니다.';
 function drawCompany() {
   for (const id of ['company', 'chat-company']) {
     const box = $(`${id}-state`);
@@ -1052,9 +1060,9 @@ function draw() {
 }
 function drawModel() {
   const local = info.models.find(m => m.name === $('model').value)?.local;
-  $('hint').textContent = local
+  $('hint').textContent = [times[$('model').value], local
     ? '이 PC에 설치한 모델을 씁니다. 초안은 PC 밖으로 나가지 않습니다.'
-    : '시작하면 초안 문장과 관련 공시 일부가 OpenAI로 전송됩니다. 비용은 10문장에 약 $0.003입니다.';
+    : '시작하면 초안 문장과 관련 공시 일부가 OpenAI로 전송됩니다. 비용은 10문장에 약 $0.003입니다.'].filter(Boolean).join(' ');
   $('chat-hint').textContent = local ? '질문이 PC 밖으로 나가지 않습니다' : '질문이 OpenAI로 전송됩니다';
 }
 function go(name) {
