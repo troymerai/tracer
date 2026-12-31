@@ -80,6 +80,11 @@ def test_choice_comes_from_option_then_setting_then_default(settings):
         choose("gpt-9")
 
 
+def test_local_model_is_called_by_number():
+    """이름(localhost)으로 부르면 Windows에서 연결할 때마다 2초를 기다린다."""
+    assert "//127.0.0.1:" in models.LOCAL_URL
+
+
 def test_local_model_answers_and_never_sees_openai_key(settings, server):
     settings["OPENAI_API_KEY"] = "sk-secret"
     backend = connect(CHOICES["qwen3.5-9b"])

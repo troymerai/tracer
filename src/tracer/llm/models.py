@@ -29,7 +29,8 @@ CHOICES = {
 }
 DEFAULT = "qwen3.5-9b"
 OPENAI_URL = "https://api.openai.com/v1"
-LOCAL_URL = "http://localhost:8000/v1"
+# localhost라고 적으면 Windows는 IPv6 주소(::1)부터 두드리고, 거절을 확인하는 데 2초를 쓴다. 연결할 때마다 그렇다.
+LOCAL_URL = "http://127.0.0.1:8000/v1"
 LOCAL_MODEL = "Qwen/Qwen3.5-9B"
 
 

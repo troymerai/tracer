@@ -21,14 +21,18 @@ lock = threading.Lock()
 
 
 def score(query: str, passages: list[str]) -> list[float]:
-    scores = []
+    scores = [0.0] * len(passages)
+    # 한 묶음은 가장 긴 글에 길이를 맞춘다. 비슷한 길이끼리 묶어야 빈칸을 덜 읽는다
+    order = sorted(range(len(passages)), key=lambda i: len(passages[i]))
     with lock, torch.no_grad():
-        for i in range(0, len(passages), BATCH):
-            pairs = [[query, p] for p in passages[i : i + BATCH]]
+        for start in range(0, len(order), BATCH):
+            places = order[start : start + BATCH]
+            pairs = [[query, passages[i]] for i in places]
             batch = tokenizer(
                 pairs, padding=True, truncation=True, max_length=MAX_TOKENS, return_tensors="pt"
             )
-            scores += model(**batch.to("cuda")).logits.view(-1).float().tolist()
+            for i, value in zip(places, model(**batch.to("cuda")).logits.view(-1).float().tolist(), strict=True):
+                scores[i] = value
         torch.cuda.empty_cache()  # 언어 모델과 메모리를 나눠 쓴다
     return scores
 

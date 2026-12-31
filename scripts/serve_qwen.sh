@@ -12,13 +12,14 @@
 export HF_HUB_OFFLINE=1 VLLM_NO_USAGE_STATS=1 DO_NOT_TRACK=1
 trap 'kill $(jobs -p) 2>/dev/null' EXIT
 trap 'exit 0' INT TERM HUP
+# 한꺼번에 14개까지만 다룬다. 20개면 글을 담을 메모리가 모자라, 읽던 것을 버리고 처음부터 다시 읽는 일이 잦다.
 ~/vllm/bin/vllm serve RedHatAI/Qwen3.5-9B-quantized.w4a16 \
   --revision bc9c6d5d9bf95c1072b4c245a861d24f3848b6ea \
   --served-model-name Qwen/Qwen3.5-9B \
   --host 127.0.0.1 --port 8000 \
   --language-model-only \
   --reasoning-parser qwen3 \
-  --max-model-len 16384 --max-num-seqs 20 --gpu-memory-utilization 0.80 &
+  --max-model-len 16384 --max-num-seqs 14 --gpu-memory-utilization 0.80 &
 qwen=$!
 # 순위 모델은 Qwen이 메모리를 잡은 뒤에 켠다. 순서가 바뀌면 Qwen이 한꺼번에 다룰 수 있는 글이 3분의 1로 준다.
 until curl -s -o /dev/null http://127.0.0.1:8000/v1/models; do
