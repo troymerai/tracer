@@ -100,6 +100,15 @@ def test_shares_and_multiples():
     assert "남(193)은 여(100)의 1.93배" in show(people, "남성이 여성의 두 배다")
 
 
+def test_home_and_abroad_inside_one_product():
+    rows = table(
+        ("제56기 3분기",), ("사료 > 내수", "10"), ("사료 > 수출", "190"), ("비료 > 내수", "700"), ("비료 > 수출", "100"),
+        ("합계 > 내수", "710"), ("합계 > 수출", "290"), ("합계 > 합계", "1,000"),
+    )
+    assert "사료 안에서: 내수 5.0%, 수출 95.0%" in show(rows, "사료는 대부분 국내에서 팔린다")
+    assert "합계 > 내수 71.0%" in show(rows, "매출의 대부분은 국내에서 나온다")
+
+
 def grouped(text, *cells):
     """값이 든 칸만 저장하므로 "변동금리 차입금"처럼 한 칸뿐인 줄은 원문에만 있다."""
     return read_rows(text, [[(v, name, "당분기말") for v in values] for name, *values in cells], Q3.when)
@@ -211,6 +220,13 @@ def test_long_owner_tables_keep_the_total_and_the_owner():
     assert "지분율 = 32.69" in text and "지분율 = 63.13" in text
 
 
+def test_more_at_home_means_more_than_abroad():
+    rows = table(("제56기 3분기",), ("부품 > 내수", "437"), ("부품 > 수출", "120"))
+    assert "내수(437)은 수출(120)보다 크다" in show(rows, "부품은 국내에서 더 많이 팔린다.")
+    assert "수출(120)은 내수(437)보다 작다" in show(rows, "부품은 해외에서 더 많이 팔린다.")
+    assert "보다" not in show(rows, "부품은 국내에서 팔린다.")
+
+
 def test_opening_and_closing_balances_are_compared():
     rows = table(("기초장부가액", "당기상각", "기말장부가액"), ("기계장치", "8,762", "1,192", "7,819"), title="설비")
     assert "(계산) 기계장치 장부가액: 기말(7,819)은 기초(8,762)보다 작다" in show(rows, "기계장치 장부가액은 줄었다")
@@ -297,3 +313,38 @@ def test_prices_written_with_their_unit():
     price = table(("제56기 3분기말", "제55기말"), ("철근", "968,000원/Ton", "788,000원/Ton"))
     text = show(price, "철근은 톤당 18만 원 올랐다", "백만원")
     assert "968,000원/Ton;" in text and "보다 180,000(22.8%) 크다" in text
+
+
+def test_a_channel_without_sales_is_pointed_out():
+    rows = table(("제56기 3분기", "제55기"), ("백화점", "90", "80"), ("홈쇼핑", "-", "-"))
+    assert "(계산) 홈쇼핑 줄의 값은 모두 '-'이다. 홈쇼핑이 없다" in show(rows, "홈쇼핑에서도 옷을 판다")
+    assert "홈쇼핑이 없다" not in show(rows, "백화점에서 옷을 판다")
+
+
+def test_gains_and_losses_are_told_from_the_sign():
+    rows = table(("지분법손익", "기말금액"), ("가나홀딩스", "(29,447)", "344,516"), ("다라", "37,282", "408,314"))
+    text = show(rows, "가나홀딩스 때문에 지분법손실을 봤다")
+    assert "지분법손익 = (29,447)(손실); 기말금액 = 344,516" in text and "지분법손익 = 37,282(이익)" in text
+    assert "(손실)" not in show(rows, "가나홀딩스 주식을 갖고 있다")
+    assert "(손실)" not in show(rows, "가나홀딩스 때문에 지분법손실을 봤다", signs=False)
+    margin = table(("제56기 3분기",), ("설치 > 매출액", "16,636"), ("설치 > 매출총이익", "(160)"))
+    said = show(margin, "설치는 매출총이익이 적자다")
+    assert "= (160)(손실)" in said
+    assert "(계산) 설치 > 매출총이익 제56기 3분기(2026년 1~9월): (160)(손실)이므로 적자다" in said
+
+
+def test_parts_are_compared_by_their_totals():
+    """부문마다 회사별 줄이 있으면 한 회사의 줄이 아니라 부문의 "계"를 견준다."""
+    rows = table(
+        ("제55기", "제54기"),
+        ("방산사업부문 > 가나", "34", "20"), ("방산사업부문 > 다라", "28", "22"), ("방산사업부문 > 계", "62", "42"),
+        ("통신사업부문 > 가나", "12", "28"), ("통신사업부문 > 마바", "3", "5"), ("통신사업부문 > 계", "15", "33"),
+    )
+    assert "통신(33)은 방산(42)보다 작다" in show(rows, "2024년 통신 매출은 방산 매출보다 많았다")
+    assert "통신(33)은 방산(42)보다 작다" in show(rows, "2024년에는 방산 사업보다 통신 사업에서 매출을 더 올렸다")
+
+
+def test_a_new_holder_is_pointed_out():
+    rows = table(("전기말 > 주식수", "당분기말 > 주식수"), ("가나산업(주)", "0", "662,401"), ("김철수", "10", "20"))
+    assert "그사이에 새로 생겼다" in show(rows, "가나산업은 2026년에 주주가 됐다")
+    assert "그사이에 새로 생겼다" not in show(rows, "김철수는 2026년에 주주가 됐다")

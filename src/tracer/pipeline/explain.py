@@ -24,6 +24,7 @@ _FIGURE = re.compile(
     rf"(?<![\d.,A-Za-z])(?P<sign>[△▲(\-−]\s*)?(?P<number>\d[\d,]*(?:\.\d+)?(?:\s*{_SCALE}(?![가-힣]*율))?"
     rf"(?:\s*\d[\d,]*(?:\.\d+)?\s*{_SCALE})*)\)?\s*(?P<unit>원|%\s*(?:p|포인트)?|퍼센트(?:\s*포인트)?|배|명|주(?![가-힣]*요)|건|개|곳|대|톤|회|년|월|일|분기|기|차)?"
 )
+_MINUS_THEN_UNIT = re.compile(rf"\(\s*(\d[\d,]*(?:\.\d+)?)\s*\)(?=\s*(?:{_SCALE})?\s*원)")  # "(160,925)천원"
 _WHEN = re.compile(
     r"(?P<year>20\d\d)(?:\s*년도?\s*(?:"
     r"(?P<quarter>[1-4])\s*분기(?P<so_far>\s*(?:말|누적))?|(?P<half>상반기|반기)(?:\s*(?:말|누적))?|(?P<end>말)"
@@ -114,6 +115,7 @@ class Figure:
 
 def explain(reason: str, lines: list[str], quote: str, label: str, used: list[Chunk], shown: str) -> str:
     """고친 까닭. used는 근거로 든 공시, shown은 모델에 보여 준 글이다."""
+    reason = _MINUS_THEN_UNIT.sub(r"-\1", reason)
     filed = [f for c in used for f in _cells(c)]
     fixed = _fix(reason, lines, quote, used, filed, shown)
     if fixed is not None and not _contradicts(fixed, label):

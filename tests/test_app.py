@@ -13,7 +13,7 @@ from tracer.app.server import create_app
 from tracer.chat.answer import Company, Subject, ask
 from tracer.chat.write import all_sources, part_year
 from tracer.drafts.extract import DraftError, extract_text
-from tracer.facts.calc import Calculator
+from tracer.facts.calc import Answer, Calculator, Period
 from tracer.facts.compare import matches, parse_quantity, rewrite, signed, won
 from tracer.llm.client import LLMClient, LLMUnavailable
 from tracer.pipeline.amounts import made_up, mend, money_in, neat
@@ -406,3 +406,12 @@ def test_section_of_filing(tmp_path):
             views.filing_path(tmp_path, bad)
     with pytest.raises(LookupError):
         views.Section(path, "없는 구간")
+
+
+def test_an_answer_with_two_items_names_each_once():
+    answer = Answer(
+        "부채총계", Period(2026, 3, False), "CFS", None, "원", "", (), status="부채총계 30억 원, 자본총계 50억 원"
+    )
+    line = views._answer_line(answer)
+    assert line.endswith(" 연결 부채총계 30억 원, 자본총계 50억 원입니다")
+    assert line.count("부채총계") == 1

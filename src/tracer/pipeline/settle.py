@@ -5,6 +5,7 @@ from collections.abc import Callable, Iterable
 from decimal import ROUND_HALF_UP, Decimal
 from itertools import combinations
 
+from tracer.facts.compare import roughly
 from tracer.llm.schemas import Finding, Judged, Judgement, NumberPair, Second
 
 # 까닭에는 "내용이 없다"고 적고 답은 틀리다고 고르는 일이 있다
@@ -62,7 +63,7 @@ _LIMITS = (
     ("이상", re.compile(r"[을를이가도]?(?:훌쩍|크게|조금|약간|살짝|처음|모두)*(?:넘|웃|이상|초과|돌파|상회)")),
     ("이하", re.compile(r"[을를이가도에]?(?:훌쩍|크게|조금|약간|살짝)*(?:못미|미치지|미만|밑|이하|하회|안되|안된|안돼|안될|되지않|아래|채안|채되지않|채못되)")),
     ("대", re.compile(r"대(?!비|상|금|출|여)|여(?=[가-힣])")),
-    ("약", re.compile(r"가량|정도|쯤|안팎|내외|가까이|에육박")),
+    ("약", re.compile(r"가량|정도|쯤|안팎|내외|남짓|가까이|에육박")),
 )
 _AFTER_NUMBER = re.compile(r"(?:조|[천백십]?억|천만|백만|만|천|백|십)?(?:원|명|주|건|개사?|곳|대(?=[를을가이])|%p?|배|달러|톤|회)?")
 
@@ -89,7 +90,7 @@ def within(limit: str, value: Decimal, step: Decimal, actual: Decimal) -> bool:
         while value and value % (step * 10) == 0:
             step *= 10
         return value <= actual < value + step
-    return abs(actual - value) <= abs(value) * Decimal("0.03")
+    return roughly(value, actual)
 
 
 def same_number(
@@ -225,13 +226,14 @@ def only_digits_differ(compare: str, numbers: list[NumberPair]) -> bool:
 
 
 _MORE = re.compile(
-    r"보다\s*(?:(?:[가-힣]+\s+){0,2}[가-힣]{1,10}[이가은는]\s+)?(?:더\s*|훨씬\s*|약간\s*|\d[\d.,]*\S*\s*)?"
+    r"보다\s*(?:(?:[가-힣]+\s+){0,2}[가-힣]{1,10}[이가은는]\s+)?"
+    r"(?:모두\s*|각각\s*|항상\s*|늘\s*|계속\s*|(?:두\s*해|둘)\s*다\s*|더\s*|훨씬\s*|크게\s*|약간\s*|조금\s*|\d[\d.,]*\S*\s*){0,3}"
     r"(?P<side>많|크|높|길|컸|적|작|낮|짧|앞|뒤)"
 )
 # "국내보다 해외에 더 많이"처럼 임자가 "보다" 뒤에 오는 말
 _MORE_LATER = re.compile(
-    r"(?:(?P<first>[^\s,]+)\s+)?(?P<than>\S+)보다\s+(?P<who>(?:[^\s,]+\s+)?[^\s,]+?)(?:에서|에|이|가|을|를|은|는|로)\s+(?:더|훨씬|약간)\s+"
-    r"(?P<side>많|크|높|길|적|작|낮|짧)"
+    r"(?:(?P<first>[^\s,]+)\s+)?(?P<than>\S+)보다\s+(?P<who>(?:[^\s,]+\s+)?[^\s,]+?)(?:에서|에|이|가|을|를|은|는|로)\s+"
+    r"(?:[가-힣]{1,8}[을를이가]\s+)?(?:더|훨씬|약간)\s+(?P<side>많|크|높|길|적|작|낮|짧)"  # "인체 분야에서 매출을 더 많이"
 )
 # "롯데렌탈이 AJ네트웍스를 앞선다"
 _AHEAD = re.compile(r"(?P<who>[^\s,]+)[이가은는]\s+(?P<than>[^\s,]+)[을를에]\s+(?:크게\s+|훨씬\s+)?(?P<side>앞[서선섰지]|제[치쳤]|뒤[지처졌])")

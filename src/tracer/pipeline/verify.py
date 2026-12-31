@@ -18,6 +18,7 @@ from tracer.facts.compare import (
     Quantity,
     Target,
     compare_band,
+    compare_items,
     compare_pair,
     compare_quantity,
     compare_share,
@@ -53,6 +54,15 @@ _REPUTE = re.compile(
     r"이름나|이름난|소문[이나난]|입소문|정평|평판"
     r"|(?:고객|소비자|사용자|이용자|의사|업계|시장|전문가)[^,.]{0,20}(?:평가|호평)[를을]?\s[^,.]{0,12}받"
     r"|(?:평가|호평)[를을]\s[^,.]{0,4}(?:고객|소비자|사용자|이용자|의사|업계|시장|전문가)[^,.]{0,8}받"
+)
+# "직원들은 일에 만족한다"처럼 사람들의 마음을 말하는 문장. 회사를 칭찬하는 말은 의견이라 여기에 넣지 않는다
+_FEELING = re.compile(
+    r"(?:직원|사람|주민|고객|손님|환자|의사|이용자|사용자|소비자|가입자|관객|학생|회원)(?:들)?[은는이가]\s[^,.]{0,30}"
+    r"(?:만족|행복해|좋아|싫어|자랑스러워|불만이|불만스러워)[^\s,.]{0,3}(?:\s*(?:있|많|크|높))?[^\s,.]{0,2}다\s*\.?\s*$"
+)
+# "드론 회사를 인수했다". 사거나 짓거나 새로 시작한 일
+_DID = re.compile(
+    r"(?:샀|사들였|사들이기로\s*했|인수했|인수하기로\s*했|지었|짓기로\s*했|세웠|세우기로\s*했|열었|진출했|진출하기로\s*했|들여왔|수출했|출시했|내놓았|내놨)다\s*\.?\s*$"
 )
 _LOVED = re.compile(r"(?<![가-힣])(?:믿고\s*[쓰쓸찾맡]|믿을\s*만|사랑받|인기를\s*끌)")
 _PRAISE = re.compile(
@@ -303,6 +313,8 @@ class Verifier:
     def _check(self, claim: Claim, text: str, first_period, alone: bool) -> ClaimResult:
         if self.llm.backend.local and _REPUTE.search(claim.quote):
             return _unknown(claim, "다른 사람들의 평판은 공시에 나오지 않습니다")
+        if self.llm.backend.local and _FEELING.search(claim.quote):
+            return _unknown(claim, "사람들이 어떻게 느끼는지는 공시에 나오지 않습니다")
         if self.llm.backend.local and _LOVED.search(claim.quote):
             return ClaimResult(claim.quote, OPINION)
         if claim.kind == "의견":
@@ -325,7 +337,10 @@ class Verifier:
     def _read_number(self, claim: NumberClaim, first_period: Period | None) -> ClaimResult:
         """코드가 읽은 주장을 공시 값과 견준다."""
         notes = []
-        period = claim.period or first_period
+        account = find_account(claim.item)
+        lasting = bool(account and account.is_balance) or claim.item == "부채비율"
+        # "부채가 자본보다 많다"처럼 때를 말하지 않은 잔액은 마지막 공시의 값을 말하는 것으로 본다
+        period = claim.period or first_period or (self.last_period if lasting else None)
         if period is None:
             return _unknown(claim, "어느 기간의 숫자인지 알 수 없습니다")
         if not claim.period:
@@ -350,6 +365,8 @@ class Verifier:
                 quantity = replace(quantity, value=-abs(quantity.value))
             target = Target(claim.item, "비율" if claim.item in RATIOS else "금액", period, fs_div)
             compared = compare_band(self.calc, target, quantity)
+        elif claim.kind == "두 항목":
+            compared = compare_items(self.calc, claim.item, claim.other, period, fs_div, quantity, claim.up)
         elif claim.kind in ("몇 배쯤", "손실 배수"):
             compared = compare_share(
                 self.calc, claim.item, period, fs_div, claim.against, quantity, claim.loss,
@@ -424,6 +441,11 @@ class Verifier:
         if judgement.label == "불충분" and (years := _YEAR.findall(claim.quote)):
             if max(map(int, years)) < int(self.calc.as_of[:4]) - KEPT_YEARS:
                 return _unknown(claim, f"받아 둔 {KEPT_YEARS}년치 공시보다 오래된 때를 말합니다")
+        if judgement.label == "모순" and (missing := self._never_filed(claim.quote, names)):
+            # 다른 회사를 인수한 일을 대고 "드론 회사를 인수했다"가 틀렸다고 하는 일이 있다
+            looked = looked or chunks
+            why = f"공시에는 {missing}에 대한 내용이 나오지 않습니다"
+            judgement = Judgement(label="불충분", evidence=[], reason=why)
         used = [chunks[int(name[1:]) - 1] for name in judgement.evidence]
         places = {c.place: c.span_id for c in reversed(used or looked[:3])}
         verdict = decide(Findings(judgement=judgement.label))
@@ -439,6 +461,14 @@ class Verifier:
                 or is_filed(claim.quote, [(c.text, c.unit) for c in used])
             ),
         )
+
+    def _never_filed(self, quote: str, names: tuple[str, ...]) -> str:
+        """무엇을 샀거나 지었다는데 그 무엇이 공시 어디에도 없으면 그 말."""
+        if not self.llm.backend.local or not _DID.search(quote):
+            return ""
+        for name in names:
+            quote = quote.replace(name, " ")
+        return next(iter(self.searcher.absent(quote)), "")
 
     def _unsure(self, verdict: str, votes: tuple, text: str, names: tuple[str, ...]) -> bool:
         """사람이 원문을 봐야 하는 판정인지."""
@@ -521,8 +551,15 @@ def _whole(text: str) -> Claim:
 
 
 _PRICES = re.compile(r"가격\s*(?:변동|추이|현황)|판매\s*(?:가격|단가)")
+_COST = re.compile(r"(?:값|가격|단가)[은는이가도을를의]?\s|비싸|싸[다진졌]")
 _PRICE = re.compile(r"가격|단가|값|비싸|싸[다진졌]|평균|[당]\s*\d")
 _SALES = re.compile(r"매출|팔[았린렸아]|판매")
+_BOUGHT = re.compile(r"원재료[^.>]{0,12}(?:현황|매입)|매입\s*(?:현황|실적|금액)")
+_CASH_FLOW = re.compile(r"현금\s*흐름|영업활동|창출|비현금|조정\s*내[역용]")
+_MERGED = re.compile(r"합[쳐쳤친]|병합")
+_SAID_MONTH = re.compile(r"(20\d\d)\s*년\s*(1[0-2]|[1-9])\s*월")
+_FACE_VALUE = re.compile(r"액면[^.\n]{0,24}?(\d[\d,]*)\s*원에서\s*(\d[\d,]*)\s*원으로")
+_TO_ONE = re.compile(r"(?<!\d)(\d{1,3})\s*(?::|：|대)\s*1(?!\d)(?=\s*(?:의\s*)?(?:비율|주식\s*병합|병합))")
 
 
 def _readable(judgement: Judgement, quote: str, text: str, chunks: list[Chunk]) -> str:
@@ -539,6 +576,12 @@ def _readable(judgement: Judgement, quote: str, text: str, chunks: list[Chunk]) 
     return neat(reason)
 
 
+def _merged(face: re.Match) -> str:
+    """액면이 500원에서 5,000원이 됐으면 열 주를 한 주로 합친 것이다."""
+    before, after = (int(face[n].replace(",", "")) for n in (1, 2))
+    return f"{face[0]}({after // before}주를 1주로)" if before and after > before and after % before == 0 else face[0]
+
+
 def show_chunk(chunk: Chunk, sentence: str) -> str:
     """모델에 줄 근거 하나."""
     head = f"{chunk.report_name}, 접수일 {chunk.rcept_date}, {chunk.toc.split(' > ')[-1]}"
@@ -550,8 +593,17 @@ def show_chunk(chunk: Chunk, sentence: str) -> str:
         head += f"\n소제목: {chunk.lead}"
     if chunk.table and _PRICES.search(chunk.lead[-60:]) and _SALES.search(sentence) and not _PRICE.search(sentence):
         head += "\n(이 표의 숫자는 가격이다. 매출액이 아니다.)"
-    body = describe(chunk.table, chunk.rows, sentence, chunk.unit or "") if chunk.table else ""
-    return f"{head}\n{body or in_eok(chunk.text, sentence)}"
+    if chunk.table and _BOUGHT.search(chunk.lead[-40:]) and not _PRICES.search(chunk.lead[-60:]) and _COST.search(sentence):
+        head += "\n(이 표의 숫자는 사들인 금액이다. 값(단가)이 아니다.)"
+    added_back = _CASH_FLOW.search(f"{chunk.toc} {chunk.lead}")
+    body = describe(chunk.table, chunk.rows, sentence, chunk.unit or "", signs=not added_back) if chunk.table else ""
+    body = body or in_eok(chunk.text, sentence)
+    for year, month in _SAID_MONTH.findall(sentence):  # "2026년 9월"과 공시의 "26년 9월"을 다른 때로 읽는다
+        body = re.sub(rf"(?<!\d){year[2:]}년\s*0?{month}월", f"{year}년 {month}월", body)
+    if _MERGED.search(sentence):  # "5:1의 비율로 병합"을 다섯 주를 한 주로 합쳤다는 말로 읽지 못한다
+        body = _TO_ONE.sub(r"\g<0>(\1주를 1주로)", body)
+        body = _FACE_VALUE.sub(_merged, body)
+    return f"{head}\n{body}"
 
 
 def _number_result(

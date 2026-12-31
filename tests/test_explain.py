@@ -5,6 +5,7 @@ import re
 import pytest
 
 from tracer.llm.schemas import Judged
+from tracer.pipeline.amounts import neat
 from tracer.pipeline.explain import explain
 from tracer.pipeline.verify import _readable, show_chunk
 from tracer.retrieval.periods import When
@@ -192,4 +193,17 @@ def test_particle_follows_the_new_period(said, now):
     share = table(None, ("할인점", {SO_FAR: "13.5%", YEAR25: "12.1%"}))
     assert told(f"공시에는 할인점 비중이 {said} 적혀 있습니다.", "할인점 비중이 커졌다", share) == (
         f"공시에는 할인점 비중이 {now} 적혀 있습니다."
+    )
+
+
+def test_equity_method_results_are_money():
+    """"지분"이 들어 있다고 지분율로 여기지 않는다."""
+    joint = table("천원", ("가나홀딩스", {"지분법손익": "(29,447,321)"}))
+    assert "지분법손익: -294억 원" in told("틀린 말", "가나홀딩스 때문에 지분법손실을 봤다", joint)
+
+
+def test_a_loss_in_brackets_keeps_its_unit():
+    margin = table("천원", ("설치 > 매출총이익", {SO_FAR: "(160,925)"}))
+    assert neat(told("공시에는 설치의 매출총이익이 (160,925)천원이라고 적혀 있습니다.", "설치는 매출총이익이 적자다", margin)) == (
+        "공시에는 설치의 매출총이익이 -1.6억 원(2026년 1~9월)이라고 적혀 있습니다."
     )

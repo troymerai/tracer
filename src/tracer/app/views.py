@@ -218,6 +218,8 @@ def _headline(claim: ClaimResult) -> str:
 def _answer_line(answer: Answer) -> str:
     basis = "연결" if answer.fs_div == "CFS" else "별도"
     value = won(answer.value) if answer.unit == "원" and answer.value is not None else answer.display
+    if value.startswith(f"{answer.name} "):  # 두 항목을 견준 답은 이름까지 들어 있다
+        return f"{answer.period} {basis} {value}입니다"
     return f"{answer.period} {basis} {with_topic(answer.name)} {value}입니다"
 
 

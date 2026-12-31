@@ -8,6 +8,7 @@ import re
 from collections.abc import Collection
 
 from tracer.drafts.sentences import shared_kiwi
+from tracer.retrieval.sounds import index, same_sound
 
 _LETTERS = dict(zip(
     "abcdefghijklmnopqrstuvwxyz",
@@ -51,6 +52,19 @@ def written_as(text: str, evidence: str) -> str:
         else:
             if big not in evidence:
                 evidence = re.sub(rf"(?<![가-힣]){sound}(?=\s*(?:\(주\)|㈜|주식회사)|[^가-힣]|$)", big, evidence)
+    return _heard(text, evidence)
+
+
+def _heard(text: str, evidence: str) -> str:
+    """문장의 "실간"이 근거에는 "Silgan Holdings"로만 적혀 있으면 옆에 "(실간)"을 붙인다."""
+    names = {t.form for t in shared_kiwi().tokenize(text) if t.tag in ("NNP", "NNG") and len(t.form) > 1}
+    names = {n for n in names if n not in evidence}
+    if not names:
+        return evidence
+    english = index({w.lower() for w in re.findall(r"[A-Z][a-z]{3,}", evidence)})
+    for name in sorted(names):
+        for word in same_sound(name, english):
+            evidence = re.sub(rf"(?<![A-Za-z]){word.capitalize()}(?![a-z])", rf"\g<0>({name})", evidence)
     return evidence
 
 

@@ -3,7 +3,7 @@
 import pytest
 
 from tracer.llm.schemas import Finding, NumberPair, Second
-from tracer.pipeline.settle import limit_of, same_number, settle_finding
+from tracer.pipeline.settle import limit_of, same_number, same_order, settle_finding
 
 
 @pytest.mark.parametrize(
@@ -114,3 +114,11 @@ def test_scale_split_from_the_number():
 @pytest.mark.parametrize(("claimed", "filed", "unit"), [("8 천만 원", "80", "백만원"), ("8천만 원", "8,000", "만 원")])
 def test_salary_written_in_millions(claimed, filed, unit):
     assert same_number(claimed, filed, unit, "백만원") is True
+
+
+def test_order_is_read_with_words_in_between():
+    """까닭에는 "두 해 모두 더 크다"고 적고 답은 반대로 고르는 일이 있다."""
+    found = finding().model_copy(update={"reason": "비누는 내수 매출이 수출 매출보다 모두 더 크다고 적혀 있습니다."})
+    assert decide(found, "비누는 국내보다 해외에서 더 많이 팔린다")[0] == "모순"
+    assert same_order("동물 분야보다 인체 분야에서 매출을 더 많이 올렸다", "동물 분야 매출이 306억 원으로 인체 분야 매출보다 적다") is True
+    assert same_order("인체 분야보다 동물 분야에서 매출을 더 많이 올렸다", "동물 분야 매출이 306억 원으로 인체 분야 매출보다 적다") is False

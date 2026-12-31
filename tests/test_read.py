@@ -216,3 +216,35 @@ def test_part_is_found_even_if_the_model_spaced_the_amount():
         claim("기타 첨가제 30 억 원", "재무수치", item="매출액", metric="금액", value="30 억 원", period="2026Q3")
     ])
     assert tidy(answer, text, ("켐트로스",)).claims[0].kind == "사실"
+
+
+@pytest.mark.parametrize(
+    ("text", "up", "size"),
+    [
+        ("부채가 자본보다 많다", True, 100),
+        ("부채는 자본보다 적다", False, 100),
+        ("부채가 자본을 넘는다", True, 100),
+        ("부채는 자본의 세 배가 넘는다", True, 300),
+    ],
+)
+def test_two_amounts_of_the_same_day(text, up, size):
+    [both] = read(f"2026년 9월 말 엠플러스의 {text}.")
+    assert (both.kind, both.item, both.other, both.up) == ("두 항목", "부채총계", "자본총계", up)
+    assert both.quantity.value == size
+
+
+def test_two_amounts_are_checked_by_code(verify):  # noqa: F811
+    found = []
+    for text in ("부채가 자본보다 많다", "부채가 자본보다 적다"):
+        results, backend = verify(f"2026년 9월 말 {text}.")
+        [checked] = results[0].claims
+        found.append(checked)
+        assert "부채총계" in checked.found and "자본총계" in checked.found and backend.asked == []
+    assert [c.verdict for c in found] == [DIFFERENT, AGREES]  # 1,072억 원과 1,073억 원
+    results, _ = verify("2026년 9월 말 부채는 자본의 두 배가 넘는다.")
+    assert results[0].claims[0].verdict == DIFFERENT and results[0].claims[0].found.endswith("(1.00배)")
+
+
+def test_below_half_of_the_loss():
+    [half] = read("엠플러스의 2026년 1~9월 영업손실은 1년 전의 절반 아래로 줄었다.")
+    assert (half.kind, half.up) == ("손실 배수", False)

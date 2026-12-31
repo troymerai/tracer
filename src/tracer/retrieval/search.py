@@ -66,20 +66,26 @@ _SECTIONS = [
     )
 ]
 # 서식에 늘 있는 표. 이것을 묻는 문장이면 가장 최근 보고서의 그 표를 반드시 함께 준다.
-# (문장의 말, 목차, 표에 모두 있어야 하는 말)
+# (문장의 말, 목차, 표에 모두 있어야 하는 말, 그런 표가 없을 때 대신 볼 말)
 _FORMS = [
-    (re.compile(say), re.compile(toc), [re.compile(w) for w in words])
-    for say, toc, words in (
+    (re.compile(say), re.compile(toc), [[re.compile(w) for w in words] for words in choices])
+    for say, toc, *choices in (
         (r"직원|근속|평균\s*(?:급여|연봉)", r"직원 등의 현황", (r"근속연수", r"급여")),
         (r"최대\s*주주|대주주|지분", r"주주에 관한 사항", (r"소유주식수", r"지분율")),
-        (r"매출.{0,30}(?:비중|차지|대부분|절반|주로|가장|%|나온|나왔|나옵)|주력", r"주요 제품|매출 및 수주상황",
-         (r"매출", r"비율|비중|구성비|%")),
+        (r"매출.{0,30}(?:비중|차지|대부분|절반|주로|가장|%|나온|나왔|나옵)|주력|(?:가장|제일)\s*(?:많|큰|높)[^.]{0,10}매출",
+         r"주요 제품|매출 및 수주상황", (r"매출", r"비율|비중|구성비|%")),
+        (r"매출\s*총\s*이익", r"매출 및 수주상황", (r"매출총이익|매출이익",)),
+        (r"빌려\s*[주준줬]", r"주요 제품|매출 및 수주상황", (r"임대", r"매출|금액")),
         (r"(?:사업|부문)[^.]{0,30}(?:가장|적자|흑자|이익|손실|벌|번다)|가장\s*[큰작많적][^.]{0,6}(?:사업|부문)", r"사업의 내용",
          (r"부문|사업", r"매출", r"영업(?:이익|손익)", r"자산")),
         (r"배당", r"배당에 관한 사항", (r"주당", r"현금배당")),
+        (r"주식[^.]{0,12}(?:합[쳐쳤친]|병합|쪼[갰개]|분할)|액면|[한두세네다섯열\d]\s*주[를로][^.]{0,14}(?:합[쳐쳤친]|나[눴누]|쪼[갰개])",
+         r"자본금 변동", (r"병합|분할",)),
         (r"보수\s*한도", r"임원의 보수", (r"주주총회승인금액",)),
         (r"(?:국내|내수)[^.]{0,12}(?:해외|수출|외국)|(?:해외|수출|외국)[^.]{0,12}(?:국내|내수)"
-         r"|(?:수출|해외)[^.]{0,20}(?:매출|비중|팔|벌|번다|늘|줄)", r"매출 및 수주상황", (r"수출", r"내수")),
+         r"|(?:수출|해외)[^.]{0,20}(?:매출|비중|팔|벌|번다|늘|줄)"
+         r"|(?:국내|내수)[^.]{0,8}(?:매출|올[리린렸]|팔|벌|번다)", r"매출 및 수주상황", (r"수출", r"내수"),
+         (r"국내|한국|대한민국|내수", r"해외|수출|미국|중국|일본|아시아|유럽|미주", r"매출")),
         (r"(?:종속|자)\s*회사[^.]{0,20}(?:곳|개|늘|줄|청산|새로|빠[졌진]|편입|제외|세[웠운])", r"1\. 회사의 개요",
          (r"신규연결", r"연결제외")),
         (r"가동률|돌[리렸린]", r"원재료 및 생산설비", (r"가동률",)),
@@ -87,6 +93,21 @@ _FORMS = [
         (r"수주\s*잔|일감|수주\s*총액", r"매출 및 수주상황", (r"잔고|잔액",)),
         (r"신용\s*등급|신용\s*평가", r"1\. 회사의 개요", (r"평가일|평가대상", r"등급")),
         (r"본사|본점", r"1\. 회사의 개요", (r"본사|본점", r"주소|소재지")),
+    )
+]
+_WITH_OTHERS = re.compile(r"연결\s*(?:재무제표|기준)|종속회사")
+_EVENT_MONTH = re.compile(r"(20\d\d)\s*년\s*(1[0-2]|[1-9])\s*월(?!\s*(?:말|[~∼\-]))")
+# 주요사항보고서의 이름은 서식에 정해져 있다. (문장의 말, 공시 이름)
+_EVENTS = [
+    (re.compile(say), re.compile(name))
+    for say, name in (
+        (r"(?:자기\s*주식|자사주)[^.]*(?:사기로|사들|취득|매입)", r"자기주식\s*취득"),
+        (r"(?:자기\s*주식|자사주)[^.]*(?:팔|처분|넘기|주기로)", r"자기주식\s*처분"),
+        (r"(?:자기\s*주식|자사주)[^.]*(?:없애|소각)", r"소각"),
+        (r"유상\s*증자", r"유상증자"), (r"무상\s*증자", r"무상증자"), (r"감자", r"감자"),
+        (r"전환\s*사채|CB", r"전환사채"), (r"교환\s*사채|EB", r"교환사채"), (r"신주\s*인수권\s*부?\s*사채|BW", r"신주인수권부사채"),
+        (r"합병", r"합병"), (r"분할", r"분할"), (r"합[쳐쳤친쳐]|병합", r"병합"),
+        (r"공급\s*계약|수주|따[냈낸]", r"공급계약"),
     )
 ]
 _WHEN_WORD = re.compile(r"(?:당|전|전전)[분반]?기[초말]?|제|기|년|월|일|말|현재|분기|반기|개월|누적")
@@ -209,6 +230,7 @@ class Searcher:
             " ".join(c.text for c in chunks if reports and c.rcept_no == max(reports) and "사업의 내용" in c.toc)
         )
         newest = max((_day(c.rcept_date) for c in chunks), default=0)
+        self._all_text: str | None = None
         self._weights = [AGE_WEIGHT ** ((newest - _day(c.rcept_date)) / 365) for c in chunks]
 
     def search(self, query: str, top: int = 5, skip: tuple[str, ...] = ()) -> list[Chunk]:
@@ -273,6 +295,8 @@ class Searcher:
             found.sort(key=lambda c: bool(_REPORT.search(c.report_name)) and c.rcept_no < max(reports))
         first = found[:wanted_count]
         forms = [c for c in self._forms(query, scores, years) if c.span_id not in {f.span_id for f in first}]
+        if len(forms) < 2 and (event := self._event(query, scores, first)):
+            forms.append(event)
         return [*first[: wanted_count - len(forms)], *forms] if forms else first
 
     def unseen(self, text: str) -> list[str]:
@@ -282,6 +306,21 @@ class Searcher:
             name for name in dict.fromkeys(names)
             if not same_sound(name.lower(), self._english)
             and not any(self._alone(name).search(c.text) for c in self.chunks)
+        ]
+
+    def absent(self, text: str) -> list[str]:
+        """글에 나온 이름씨 가운데 공시 어디에도 없는 것. "인수했다"의 인수처럼 움직임을 나타내는 말은 뺀다."""
+        words = shared_kiwi().tokenize(text)
+        nouns = [
+            w.form for w, after in zip(words, [*words[1:], None])
+            if w.tag in ("NNG", "NNP", "SL") and len(w.form) > 1 and not (after and after.tag == "XSV")
+        ]
+        if self._all_text is None:
+            self._all_text = re.sub(r"\s", "", "\n".join(c.words for c in self.chunks)).lower()
+        return [
+            n for n in dict.fromkeys(nouns)
+            if n.lower() not in self._all_text and n.lower() not in self._vocabulary
+            and not same_sound(n.lower(), self._english) and not widen(n, self.industries)
         ]
 
     @staticmethod
@@ -383,15 +422,19 @@ class Searcher:
 
     def _forms(self, query: str, scores, years: list[str]) -> list[Chunk]:
         found = []
-        for say, toc, words in _FORMS:
+        for say, toc, choices in _FORMS:
             if not say.search(query):
                 continue
-            numbered = "회사의 개요" not in toc.pattern  # 주소와 신용등급에는 숫자 칸이 없다
-            fit = [
+            numbered = not re.search("회사의 개요|자본금", toc.pattern)  # 주소와 신용등급에는 숫자 칸이 없다
+            there = [
                 i for i, c in enumerate(self.chunks)
                 if "보고서 (" in c.report_name and toc.search(c.toc) and (self._tables[i] or not numbered)
-                and all(w.search(re.sub(r"\s", "", c.text)) for w in words)
             ]
+            fit = [i for i in there if all(w.search(_bare(self.chunks[i].text)) for w in choices[0])]
+            for words in choices[1:]:  # 표에는 나라 이름만 있고 매출이라는 말은 소제목에 있기도 하다
+                fit = fit or [i for i in there if all(w.search(_bare(self.chunks[i].lead + self.chunks[i].text)) for w in words)]
+            if "별도" in query:  # 종속회사까지 더한 표가 아니라 이 회사만의 표를 본다
+                fit = [i for i in fit if not _WITH_OTHERS.search(self.chunks[i].lead)] or fit
             if years:  # 지난해 일을 말하면 그해의 보고서를 본다
                 fit = [i for i in fit if f"({max(years)}." in self.chunks[i].report_name] or fit
             if fit:
@@ -399,6 +442,20 @@ class Searcher:
                 best = max((i for i in fit if self.chunks[i].rcept_no == newest), key=lambda i: scores[i])
                 found.append(self.chunks[best])
         return found[:2]
+
+    def _event(self, query: str, scores, first: list[Chunk]) -> Chunk | None:
+        """"2026년 10월 자기주식을 사기로 했다"처럼 어느 달의 일을 말하면, 그달에 낸 그 일의 공시. first에 이미 있으면 None."""
+        if not (said := _EVENT_MONTH.search(query)):
+            return None
+        month = f"{said[1]}{int(said[2]):02}"
+        for say, name in _EVENTS:
+            fit = [
+                i for i, c in enumerate(self.chunks)
+                if c.rcept_date.startswith(month) and "보고서 (" not in c.report_name and name.search(c.report_name)
+            ] if say.search(query) else []
+            if fit and not any(self.chunks[i].span_id == c.span_id for i in fit for c in first):
+                return self.chunks[max(fit, key=lambda i: scores[i])]
+        return None
 
     def _reorder(self, query: str, found: list[Chunk], better: set[str]) -> list[Chunk]:
         """낱말 검색의 순위와 순위 모델의 순위를 반씩 섞는다. better는 견주는 두 해가 다 있는 표다."""
@@ -420,6 +477,10 @@ class Searcher:
             return True
         texts = not self.chunks[i].table and not self.chunks[j].table
         return texts and min(len(a), len(b)) >= 25 and len(a & b) >= INSIDE * min(len(a), len(b))
+
+
+def _bare(text: str) -> str:
+    return re.sub(r"\s", "", text)
 
 
 def _full_years(chunk: Chunk) -> frozenset[int]:

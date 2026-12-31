@@ -26,7 +26,8 @@ RANK = re.compile(
 _ORDER = re.compile(r"[2-9]\s*대\s*주주|[2-9]위|(?:두|세|네)\s*번째|다음으로")
 _THAN = re.compile(r"보다|(?:두|세|네|다섯|여섯|일곱|여덟|아홉|열|\d|몇)\s*배")
 TIMES = re.compile(r"(?:두|세|네|다섯|여섯|일곱|여덟|아홉|열|\d|몇)\s*배")
-SHARE = re.compile(r"비중|차지|%|퍼센트|절반|과반|대부분|주로")
+SHARE = re.compile(r"비중|차지|%|퍼센트|절반|과반|대부분|주로|거의\s*없|미미|극히")
+_MORE_HERE = re.compile(r"(국내|내수|해외|수출)(?:에서|에|으?로|[가이은는])?\s*(?:훨씬\s*)?더\s")
 _POINT = re.compile(r"(?<=\d),(?=\d{2}\s*%)")  # 소수점을 쉼표로 잘못 적은 "28,43%"
 _SINCE = re.compile(r"(20\d{2})\s*년(?:\s*말)?\s*(?:부터|이후|이래)")
 _YEAR = re.compile(r"(20\d{2})\s*년")
@@ -37,10 +38,16 @@ _TOTAL = re.compile(r"(?:총|합|소|중)?계|합계금액|전체|총액|총매�
 _SUMMED = re.compile(r"합쳐|합치|합하|합한|더하|더한|모두|합계|총|전체")
 _FAMILY = re.compile(r"특수\s*관계|친인척|일가|가족")  # 이들의 지분은 주주 표의 합계 줄에 있다
 _ENDS = re.compile(r"(?P<when>기초|기말)의?\s*(?P<what>[가-힣\s]{0,12})")
+_NEW_HOLDER = re.compile(r"주주[가로]\s*(?:됐|되었|된|올라)|새로[^.]{0,12}주주")
+_GAIN_OR_LOSS = re.compile(r"손실|이익|적자|흑자|밑[졌지]")
+_PROFIT = re.compile(r"이익(?:\(손실\))?$")
+_PART_NAME = re.compile(r"(?:사업)?(?:부문|사업부|본부)$|사업$")  # "방산사업부문"의 방산
 _COUNTED = re.compile(r"\d\s*(?:곳|개|군데|건|명|종|가지|척)")
 _ALSO = {"수출": "해외", "해외": "수출", "내수": "국내", "국내": "내수"}  # 같은 뜻으로 쓰는 이름
 _REST = re.compile(r"기\s*타.{0,8}|그\s*(?:외|밖).{0,6}")  # 여럿을 묶은 줄이라 1위가 될 수 없다
 _YES_NO = {"여": "그렇다", "부": "아니다"}
+_SOLD = re.compile(r"매출|팔[았린렸아]|판다|판매|벌|번다|수출|사업을")
+_FIRM_FORM = re.compile(r"\(주\)|㈜|주식회사")
 _TRADE = re.compile(r"국내|해외|외국|수출|내수")
 _WON = re.compile(r"[조억만]\s*[\d,]*\s*원")
 _MONTH_SAID = re.compile(r"(20\d\d)\s*년\s*(1[0-2]|[1-9])\s*월")
@@ -50,7 +57,7 @@ _WRITTEN = re.compile(r"(?<![\d.,])(\d{1,3}(?:,\d{3})+)\s*(천|백만)?\s*원")
 _SCALE = {"": 1, "천": 10**3, "만": 10**4, "백만": 10**6, "억": 10**8}
 _TABLE_UNIT = re.compile(r"\s*(천|만|백만|억)?\s*원(?!/)")
 _OWN_UNIT = re.compile(r"\(\s*(?:단위\s*:?\s*)?(천|만|백만|억)?\s*원\s*\)")
-_NOT_MONEY = re.compile(r"주식\s*수|주수|수량|비율|비중|지분|율\b|률\b|율$|률$|%|직원|인원|명\b|건수|일자|기간|횟수")
+_NOT_MONEY = re.compile(r"주식\s*수|주수|수량|비율|비중|지분(?!법)|율\b|률\b|율$|률$|%|직원|인원|명\b|건수|일자|기간|횟수")
 _NUMBER = re.compile(r"[△▲(\-−]?\s*\d[\d,]*(?:\.\d+)?\s*%?\)?")
 _PRICED = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*원?\s*/\s*[A-Za-z㎡㎥㎏㎞가-힣]{1,6}")  # "968,000원/Ton"
 _FLOW = re.compile(
@@ -176,9 +183,11 @@ def _alone(line: str) -> bool:
 
 def describe(
     rows: tuple[Row, ...], near: tuple[Row, ...], sentence: str, unit: str | None = None,
-    limit: int = MAX_CHARS,
+    limit: int = MAX_CHARS, signs: bool = True,
 ) -> str:
-    """표가 길면 near(검색에 걸린 줄)와 문장에 나온 말이 든 줄, 합계 줄을 먼저 남긴다."""
+    """signs는 손익의 부호가 이익과 손실을 뜻하는 표인지. 현금흐름표에서는 손실을 도로 더해 부호가 반대다.
+
+    표가 길면 near(검색에 걸린 줄)와 문장에 나온 말이 든 줄, 합계 줄을 먼저 남긴다."""
     if not _WON.search(sentence):
         unit = None
     if (since := _SINCE.search(sentence)):
@@ -192,10 +201,10 @@ def describe(
         shared += 1
     title = "표 제목: " + " > ".join(heads[0][:shared]) if shared else ""
     sentence = _with_english(sentence, rows)
-    said = _pairs(sentence)
+    said, signs = _pairs(sentence), signs and bool(_GAIN_OR_LOSS.search(sentence))
 
     def written(rows: tuple[Row, ...]) -> list[tuple[str, Row]]:
-        lines = ((_line(r, shared, unit, said), r) for r in rows)
+        lines = ((_line(r, shared, unit, said, signs), r) for r in rows)
         return [(line, r) for line, r in lines if line]
 
     def too_long(lines: list[tuple[str, Row]]) -> bool:
@@ -227,7 +236,7 @@ def describe(
         lines = [(line, r) for line, r in lines if id(r) in kept]
     body = [title] if title else []
     body += [line for line, _ in lines]
-    text = "\n".join([*body, *_notes(rows, [r for _, r in lines], sentence, shared)])
+    text = "\n".join([*body, *_notes(rows, [r for _, r in lines], sentence, shared, signs)])
     if _FULL_YEAR.search(sentence):  # "2025년"을 아홉 달 값으로 잘못 읽고 견줄 수 없다고 하는 일이 있다
         text = re.sub(r"(20\d\d년)(?=[()])", r"\1 한 해", text)
     return text
@@ -283,9 +292,9 @@ def _same_length(rows: tuple[Row, ...]) -> tuple[Row, ...]:
     return tuple(kept)
 
 
-def _line(row: Row, shared: int, unit: str | None, said: set[str]) -> str:
+def _line(row: Row, shared: int, unit: str | None, said: set[str], signs: bool = False) -> str:
     cells = [
-        f"{_head(c, shared)} = {c.value}{_yes_no(c)}{_in_eok(row, c, unit)}"
+        f"{_head(c, shared)} = {c.value}{_yes_no(c)}{_in_eok(row, c, unit)}{_gain_or_loss(row, c) if signs else ''}"
         for c in row.cells if c.value not in BLANK
     ]
     # 값이 모두 "-"인 줄은 문장이 말한 것일 때만 "없다"는 근거가 된다.
@@ -306,6 +315,14 @@ def _yes_no(cell: Cell) -> str:
     """"특수관계 여부 = 여"를 아니라고 읽는 일이 잦다."""
     word = _YES_NO.get(cell.value.strip()) if any("여부" in h for h in cell.head) else None
     return f"({word})" if word else ""
+
+
+def _gain_or_loss(row: Row, cell: Cell) -> str:
+    """"지분법손익 = (29,447)"이 손실인지 이익인지, "매출총이익 = (160)"이 적자인지는 부호로만 적혀 있다."""
+    names = [re.sub(r"\s", "", n) for n in (*row.name[-1:], *cell.head[-1:])]
+    if not cell.number or not any(n.endswith("손익") or cell.number < 0 and _PROFIT.search(n) for n in names):
+        return ""
+    return "(이익)" if cell.number > 0 else "(손실)"
 
 
 def _in_eok(row: Row, cell: Cell, unit: str | None) -> str:
@@ -360,7 +377,7 @@ def _pairs(text: str) -> set[str]:
     return {text[i : i + 2] for i in range(len(text) - 1)}
 
 
-def _notes(rows: tuple[Row, ...], shown: list[Row], sentence: str, shared: int) -> list[str]:
+def _notes(rows: tuple[Row, ...], shown: list[Row], sentence: str, shared: int, signs: bool = False) -> list[str]:
     """문장이 묻는 비교를 미리 계산해 둔다."""
     notes, said = [], _pairs(sentence)
     if _COUNTED.search(sentence):
@@ -369,9 +386,16 @@ def _notes(rows: tuple[Row, ...], shown: list[Row], sentence: str, shared: int) 
         notes += _ranking(rows, shared)[:MAX_NOTES]
     elif _HOLDER.search(sentence):
         notes += [n for n in _ranking(rows, shared) if "지분율" in n][-2:]
-    if _TRADE.search(sentence):
-        notes += _nothing_sold(rows)
-    pair = _two_rows(rows, shared, sentence)[:3] if _THAN.search(sentence) else []
+    notes += _nothing_there(rows, sentence)
+    if signs:
+        notes += _results(rows, shared, sentence)[:3]
+    if _NEW_HOLDER.search(sentence):
+        notes += _new_holders(rows, shared, sentence)
+    pair = []
+    if _THAN.search(sentence):
+        pair = (_two_rows(rows, shared, sentence) or _two_parts(rows, shared, sentence))[:3]
+    elif here := _MORE_HERE.search(sentence):  # "국내에서 더 많이 팔린다"는 해외와 견준 말이다
+        pair = _two_rows(rows, shared, f"{sentence} {'해외' if here[1] in ('국내', '내수') else '국내'}")[:3]
     notes += pair
     if SHARE.search(sentence) and not any("%" in c.value or _RATE.search(" ".join(c.head)) for r in rows for c in r.cells):
         notes += _shares(rows, shared, sentence)[:3]
@@ -384,14 +408,50 @@ def _notes(rows: tuple[Row, ...], shown: list[Row], sentence: str, shared: int) 
     return [f"(계산) {n}" for n in notes]
 
 
-def _nothing_sold(rows: tuple[Row, ...]) -> list[str]:
-    """수출이나 내수 줄이 모두 비어 있으면 그렇게 적는다. "모두 국내에서 판다"의 근거다."""
-    notes = []
-    for way in ("수출", "내수"):
-        cells = [c for r in rows if any(re.sub(r"\s", "", n) == way for n in r.name) for c in r.cells]
+def _nothing_there(rows: tuple[Row, ...], sentence: str) -> list[str]:
+    """수출이나 홈쇼핑처럼 이름만 있고 값이 모두 비어 있는 줄이면 그렇게 적는다. "모두 국내에서 판다"의 근거다."""
+    text, notes = re.sub(r"\s", "", sentence), []
+    names = {re.sub(r"\s", "", r.name[-1]) for r in rows if r.name and r.cells and not r.total}
+    said = [n for n in names if len(n) > 2 and n in text and _SOLD.search(sentence)]
+    for name in [*(("수출", "내수") if _TRADE.search(sentence) else ()), *sorted(said)]:
+        cells = [c for r in rows if any(re.sub(r"\s", "", n) == name for n in r.name) for c in r.cells]
         if len(cells) > 1 and all(c.value in (*BLANK, "-") or c.number == 0 for c in cells):
-            notes.append(f"{way} 줄의 값은 모두 '-'이다. {way}이 없다")
+            notes.append(f"{name} 줄의 값은 모두 '-'이다. {name}{_ending(name, '이', '가')} 없다")
     return notes
+
+
+def _results(rows: tuple[Row, ...], shared: int, sentence: str) -> list[str]:
+    """"설치 용역은 매출총이익이 적자다"의 설치 줄처럼, 문장이 이름을 부른 줄의 이익이나 손실을 말로 적는다."""
+    text, notes = re.sub(r"\s", "", sentence), []
+    for row in rows:
+        for cell in row.cells if len(row.name) > 0 and not row.total else ():
+            sign = _gain_or_loss(row, cell)
+            names = [re.sub(r"\s", "", n) for n in (*row.name, *cell.head[-1:])]
+            item = next((n for n in reversed(names) if n.endswith("손익") or _PROFIT.search(n)), "")
+            called = item and re.sub(r"\(손실\)$|손익$", "", item) in text
+            part = any(w in text for n in names if n != item for w in re.findall(r"[가-힣A-Za-z]{2,}", n) if w not in _ALSO)
+            if called and part and cell.number:
+                sign = sign or "(이익)"
+                notes.append(f"{' > '.join(row.name)} {_head(cell, shared)}: {cell.value}{sign}이므로 {'흑자' if cell.number > 0 else '적자'}다")
+    return notes
+
+
+def _ending(word: str, closed: str, opened: str) -> str:
+    return closed if "가" <= word[-1] <= "힣" and (ord(word[-1]) - 0xAC00) % 28 else opened
+
+
+def _new_holders(rows: tuple[Row, ...], shared: int, sentence: str) -> list[str]:
+    """기초에는 주식이 없다가 기말에 생긴 주주. "2026년에 주주가 됐다"의 근거다."""
+    text, notes = re.sub(r"\s", "", sentence), []
+    for row in rows:
+        name = _FIRM_FORM.sub("", re.sub(r"\s", "", row.name[0])) if row.name else ""
+        cells = [c for c in row.cells if c.number is not None and c.when and "율" not in c.head[-1]]
+        if len(name) < 2 or name not in text or row.total or len(cells) != 2:
+            continue
+        first, last = sorted(cells, key=lambda c: c.when.order)
+        if first.when.order < last.when.order and not first.number and last.number > 0:
+            notes.append(f"{name}: {first.period}에는 0이었다가 {last.period}에 {last.number:,}이 됐다. 그사이에 새로 생겼다")
+    return notes[:2]
 
 
 def _count_rows(rows: tuple[Row, ...]) -> list[str]:
@@ -560,6 +620,21 @@ def _two_rows(rows: tuple[Row, ...], shared: int, sentence: str) -> list[str]:
     return notes
 
 
+def _two_parts(rows: tuple[Row, ...], shared: int, sentence: str) -> list[str]:
+    """부문마다 회사별 줄과 "계" 줄이 있는 표에서 "통신이 방산보다"를 견줄 때는 부문의 "계"를 쓴다."""
+    parts: dict[str, list[Row]] = {}
+    for row in rows:
+        if len(row.name) > 1 and _TOTAL.fullmatch(re.sub(r"\s", "", row.name[-1])):
+            parts.setdefault(row.name[0], []).append(row)
+    totals = tuple(
+        replace(group[0], name=(_PART_NAME.sub("", re.sub(r"\s", "", name)) or name,))
+        for name, group in parts.items() if len(group) == 1
+    )
+    # "동물보다 인체에서 더"는 인체를 앞에 두고 적어야 작은 모델이 거꾸로 읽지 않는다
+    turned = re.sub(r"((?:\S+\s)?\S+보다)\s+(.*)", r"\2 \1", sentence)
+    return _two_rows(totals, shared, turned) if len(totals) > 1 else []
+
+
 def _times(rows: list[Row], shared: int, said: set[str]) -> list[str]:
     """몇 배인지. 같은 줄의 앞선 때와, 문장에 나온 두 줄끼리 견준다."""
     notes = []
@@ -589,12 +664,18 @@ def _times(rows: list[Row], shared: int, said: set[str]) -> list[str]:
 
 def _shares(rows: tuple[Row, ...], shared: int, sentence: str) -> list[str]:
     """합계에서 차지하는 비중. 표에 비중이 적혀 있지 않을 때만 쓴다."""
-    whole = next((r for r in reversed(rows) if r.total and len(r.name) == 1), None)
+    if _TRADE.search(sentence) and (inside := _home_and_abroad(rows, shared, sentence)):
+        return inside
+    # 표 전체의 합계. "합계 > 내수"와 나란히 "합계 > 합계"로 적기도 한다
+    whole = next((r for r in reversed(rows) if r.name and all(_TOTAL.fullmatch(re.sub(r"\s", "", n)) for n in r.name)), None)
     if not whole:
         return []
     totals = {_head(c, shared): c.number for c in whole.cells}
     words = _pairs(sentence)
-    close = sorted(rows, key=lambda r: -len(_pairs(" ".join(r.name)) & words))
+    # 이름이 똑같이 맞으면 "제품 > 내수"보다 "합계 > 내수"를 먼저 보여 준다
+    close = sorted(rows, key=lambda r: (
+        -len(_pairs(" ".join(r.name)) & words), not (r.name and _TOTAL.fullmatch(re.sub(r"\s", "", r.name[0])))
+    ))
     notes = []
     for head, total in totals.items():
         if not total or total < 0:
@@ -606,6 +687,30 @@ def _shares(rows: tuple[Row, ...], shared: int, sentence: str) -> list[str]:
         ]
         if parts:
             notes.append(f"{head}에서 차지하는 비중: " + ", ".join(parts[:4]))
+    return notes
+
+
+def _home_and_abroad(rows: tuple[Row, ...], shared: int, sentence: str) -> list[str]:
+    """"비료는 대부분 국내에서 팔린다"는 회사 전체가 아니라 비료 매출 안에서 내수가 차지하는 몫을 말한다."""
+    text = re.sub(r"\s", "", sentence)
+    groups: dict[tuple[str, ...], dict[str, Row]] = {}
+    for row in rows:
+        way, group = re.sub(r"\s", "", row.name[-1]) if row.name else "", row.name[:-1]
+        if way in _ALSO and group and len(name := re.sub(r"\s", "", group[-1])) > 1 and name in text:
+            groups.setdefault(group, {}).setdefault(way, row)  # 같은 이름의 달러 줄이 뒤따르기도 한다
+    if len(groups) != 1:
+        return []
+    [(group, ways)] = groups.items()
+    if len(ways) != 2:
+        return []
+    notes, (first, second) = [], ways
+    others = {c.head: c.number for c in ways[second].cells}
+    for cell in ways[first].cells:
+        one, other = cell.number, others.get(cell.head)
+        if one is None or other is None or min(one, other) < 0 or not one + other:
+            continue
+        share = one / (one + other) * 100
+        notes.append(f"{_head(cell, shared)} {' > '.join(group)} 안에서: {first} {share:.1f}%, {second} {100 - share:.1f}%")
     return notes
 
 

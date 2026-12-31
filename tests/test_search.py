@@ -150,3 +150,49 @@ def test_an_old_note_is_dropped_when_the_newest_report_has_the_same_note():
     old, new = pledge("old", 15, "남양주공장 경산공장", "20260515000001", "03"), pledge("new", 14, "남양주공장", "20261116000001", "09")
     other = replace(old, span_id="lease", toc=old.toc.replace("담보제공자산", "리스"))
     assert [c.span_id for c in Searcher([old, new, other]).newest([old, other, new])] == ["lease", "new"]
+
+
+SALES = "II. 사업의 내용 > 4. 매출 및 수주상황"
+
+
+def test_sales_by_place_are_given_when_only_one_place_is_named():
+    places = [chunk(f"p{i}", f"국내 매출의 절반 이상을 공장 {i}에서 올린다", toc=SALES) for i in range(8)]
+    region = replace(chunk("region", "구분 | 제55기\n국내 | 128\n미국 | 494\n합계 | 825", toc=SALES), lead="지역별 매출실적")
+    found = Searcher([*places, region]).search("매출의 절반 이상을 국내에서 올린다.")
+    assert "region" in [c.span_id for c in found]
+
+
+def test_separate_sales_are_not_taken_from_the_group_table():
+    text = "부문 | 매출액 | 비율\n신발 | 170 | 3.0\n임대 | 5,459 | 96.9"
+    group = replace(chunk("group", text, toc=SALES), lead="연결재무제표 기준 현황")
+    own = replace(chunk("own", text.replace("170", "50"), toc=SALES), lead="재무제표 기준 현황")
+    places = [chunk(f"p{i}", f"별도 매출의 절반을 신발 사업에서 번 {i}번째 해", toc=SALES) for i in range(8)]
+    searcher = Searcher([*places, group, own])
+    assert "own" in [c.span_id for c in searcher.search("별도 매출의 절반을 신발 사업에서 벌었다.")]
+
+
+def test_the_filing_of_that_month_is_given():
+    places = [chunk(f"p{i}", f"자기주식 {i}주를 사기로 한 2026년 1월 이사회") for i in range(8)]
+    bought = replace(
+        chunk("bought", "취득예정금액 | 100,000,000,000", "20261026000084", "자기주식 취득 결정"),
+        report_name="주요사항보고서(자기주식취득결정)",
+    )
+    searcher = Searcher([*places, bought])
+    assert "bought" in [c.span_id for c in searcher.search("2026년 10월 자기주식을 1,000억 원어치 사기로 했다.")]
+    assert "bought" not in [c.span_id for c in searcher.search("2026년 1월 자기주식을 1,000억 원어치 사기로 했다.")]
+
+
+def test_words_found_nowhere_in_the_filings():
+    searcher = Searcher([chunk("p", "당사는 2019년에 전장부품 회사를 인수하였습니다. 서울에 있습니다.")])
+    assert searcher.absent("2026년 드론 회사를 인수했다") == ["드론"]
+    assert searcher.absent("전장부품 회사를 인수했다") == []
+
+
+def test_lending_is_not_borrowing():
+    assert "임대" in widen("건물을 빌려주고 돈을 번다", []) and "차입금" not in widen("건물을 빌려주고 돈을 번다", [])
+    assert "차입금" in widen("은행에서 돈을 빌렸다", [])
+
+
+def test_foreign_names_heard_in_korean():
+    assert "Silgan(실간) Holdings" in written_as("기술을 실간에서 들여온다", "계약상대방 : Silgan Holdings Inc.")
+    assert written_as("기술을 들여온다", "계약상대방 : Silgan Holdings Inc.") == "계약상대방 : Silgan Holdings Inc."

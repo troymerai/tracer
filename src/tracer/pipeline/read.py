@@ -25,7 +25,7 @@ QUARTER_AGO = "직전 분기"
 class NumberClaim:
     quote: str
     item: str
-    kind: str  # 금액, 비율, 범위, 증가율, 배수, 손실 배수, 몇 배쯤, 증감액, 증감, 크기, 손익
+    kind: str  # 금액, 비율, 범위, 증가율, 배수, 손실 배수, 몇 배쯤, 증감액, 증감, 크기, 손익, 두 항목
     value: str  # 문장에 적힌 숫자. 숫자가 없으면 "늘었다", "흑자 지속" 같은 말
     quantity: Quantity | None = None
     period: Period | None = None
@@ -33,6 +33,7 @@ class NumberClaim:
     against: Period | str | None = None  # 비교하는 때
     up: bool = True  # 늘었다거나 넘었다는 말이면 참
     loss: bool = False  # "영업손실"처럼 손실의 크기를 말함
+    other: str = ""  # "부채가 자본보다 많다"의 자본
 
 
 @dataclass(frozen=True)
@@ -79,7 +80,7 @@ _AGO = (
 _NUMBER = (
     r"(?:약\s*)?[△▲\-−]?\s*\d[\d,]*(?:\.\d+)?\s*(?:조|[천백십]?억|천만|백만|만|천)?"
     r"(?:\s*\d[\d,]*(?:\.\d+)?\s*(?:[천백십]?억|천만|백만|만|천))*\s*여?\s*(?:원|%)(?!\s*[pP포])"
-    r"(?:\s*(?:가량|쯤)|(?P<band>대)(?=[를을가의로에이은는다였,.\s]|$))?"
+    r"(?:\s*(?:가량|쯤|정도|안팎|내외|남짓)|(?P<band>대)(?=[를을가의로에이은는다였,.\s]|$))?"
 )
 _PATTERNS = [
     ("항목", rf"(?<![가-힣])(?:연결|별도|누적|총)?\s?(?P<item>{'|'.join(map(_spaced, LABELS))})"
@@ -96,7 +97,7 @@ _PATTERNS = [
     ("손익", r"(?P<state>흑자|적자)(?:\s*(?P<turn>전환)|(?:로|에서)\s*(?P<turn2>돌아|바뀌|전환|벗어)"
              r"|(?:를|을)?\s*(?P<keep>지속|이어|유지|계속)|\s*기조를\s*(?P<keep2>이어|유지))?"),
     ("넘음", r"(?:(?:조금|살짝|약간|훌쩍)\s*)?(?:넘(?=었|어|긴|은|는|겼|게|기|을)|웃[돌돈도]|상회|돌파|이상(?![가-힣])|초과)"),
-    ("못미침", r"(?:(?:조금|살짝|약간|훌쩍|채)\s*)?(?:밑[돌돈도]|못\s*미(?:치|쳤|친|쳐|칠)?|하회|이하(?![가-힣])|미만|안\s*[되된돼될]|되지\s*않)"),
+    ("못미침", r"(?:(?:조금|살짝|약간|훌쩍|채)\s*)?(?:밑[돌돈도]|못\s*미(?:치|쳤|친|쳐|칠)?|하회|이하(?![가-힣])|아래(?=로|[다인이]|\s*$)|미만|안\s*[되된돼될]|되지\s*않)"),
     ("늘", r"늘|증가|많(?=았|다|은|아)|높|커(?=졌|지|진)|성장|상승|올랐|올라|확대|불어|급증"
            r"|더\s*(?=냈|내[며고]|벌|번|거[뒀두둔]|남[겼기긴]|올[렸리린])"),
     ("줄", r"줄|감소|낮|작아|하락|축소|급감|내려|내렸|뒷걸음|떨어|(?<![누실업])적(?=었|다|은|어|고)"
@@ -136,6 +137,8 @@ def read_numbers(text: str, names: tuple[str, ...], fiscal_month: int) -> list[N
     ]
     if any(m.form not in WORDS and not m.tag.startswith(FREE_TAGS) for m in morphemes):
         return None
+    if two := _two_items(text, tokens, fiscal_month):
+        return [two]
 
     claims: list[NumberClaim] = []
     period = basis = None
@@ -149,6 +152,52 @@ def read_numbers(text: str, names: tuple[str, ...], fiscal_month: int) -> list[N
         claims += found
         period, basis = found[0].period, found[0].basis
     return claims
+
+
+_MORE_THAN = re.compile(r"(?:더\s*|훨씬\s*)?(?:(?P<more>많|크[다고며지]|큰|컸|높)|(?P<less>적[다고었은]|작[다고았은]|낮))")
+
+
+def _two_items(text: str, tokens: list[_Token], fiscal_month: int) -> NumberClaim | None:
+    """"부채가 자본보다 많다", "부채는 자본의 세 배가 넘는다"처럼 한 때의 두 금액을 견주는 말."""
+    items = [t for t in tokens if t.kind == "항목"]
+    names = [item_name(t.match.group("item") or "") for t in items]
+    accounts = [find_account(n) if n else None for n in names]
+    if len(items) != 2 or not all(accounts) or names[0] == names[1] or LOSS.search(text):
+        return None
+    if any(t.kind not in ("항목", "때", "늘", "줄", "넘음", "못미침", "배수", "기준", "누적") for t in tokens):
+        return None
+    times = [t for t in tokens if t.kind == "때"]
+    if len(times) > 1 or any(_THAN.match(text, t.end) for t in times):
+        return None
+    period = period_of(times[0].match, fiscal_month, accounts[0].is_balance) if times else None
+    if times and period is None:
+        return None
+    if period and "누적" in text and not accounts[0].is_balance:
+        period = replace(period, cumulative=True)
+    limits = [t for t in tokens if t.kind in ("넘음", "못미침")]
+    many = [t for t in tokens if t.kind == "배수"]
+    first, second, times_of, up = names[0], names[1], Decimal(1), True
+    if many:  # "부채는 자본의 세 배가 넘는다"
+        if len(many) > 1 or len(limits) != 1 or not re.match(r"\s*의\s*$", text[items[1].end : many[0].start]):
+            return None
+        word = many[0].match.group("times")
+        times_of, up = Decimal(_COUNT.get(word) or word), limits[0].kind == "넘음"
+    elif limits:  # "부채가 자본을 넘는다"
+        if len(limits) > 1 or not re.match(r"\s*[을를에]", text[items[1].end :]):
+            return None
+        up = limits[0].kind == "넘음"
+    else:
+        than = [bool(_THAN.match(text, t.end)) for t in items]
+        size = _MORE_THAN.search(text, items[1].end)
+        if sum(than) != 1 or not size or any(t.kind in ("늘", "줄") and t.start < size.start() for t in tokens):
+            return None
+        first, second = names if than[1] else names[::-1]
+        up = bool(size["more"])
+    basis = re.search(r"연결|별도", text)
+    return NumberClaim(
+        quote=text.strip().rstrip(".").strip(), item=first, kind="두 항목", value=f"{times_of}배" if many else "많다" if up else "적다",
+        quantity=Quantity(times_of * 100, "%", Decimal(1)), period=period, basis=basis.group() if basis else None, up=up, other=second,
+    )
 
 
 def split_clauses(text: str) -> list[tuple[int, int]]:

@@ -2,6 +2,7 @@
 
 import json
 import threading
+from dataclasses import replace
 
 import pytest
 
@@ -24,9 +25,10 @@ from tracer.pipeline.settle import (
     settle_finding,
     stayed,
 )
-from tracer.pipeline.verdict import NO_EVIDENCE, OPINION, UNKNOWN
-from tracer.pipeline.verify import Verifier, tidy
+from tracer.pipeline.verdict import NO_EVIDENCE, OPINION, OPPOSITE, UNKNOWN
+from tracer.pipeline.verify import Verifier, show_chunk, tidy
 from tracer.retrieval.search import Searcher, basis_of, caption_of
+from tracer.retrieval.tables import Row
 from tracer.retrieval.terms import widen
 
 
@@ -463,3 +465,47 @@ def test_loved_products_are_opinions(repo, searcher, text, verdict):  # noqa: F8
 
     [result] = Verifier(Calculator(repo, MPLUS, "20261225"), searcher, LLMClient(Backend(*["모른다"] * 3))).run(text)
     assert [c.verdict for c in result.claims] == [verdict]
+
+
+@pytest.mark.parametrize(
+    ("text", "verdict"),
+    [
+        ("공장 직원들은 다른 회사 직원보다 일에 만족한다.", UNKNOWN),
+        ("아파트에 사는 사람들은 대부분 집에 만족한다.", UNKNOWN),
+        ("배송 서비스는 고객 만족도가 업계에서 가장 높다.", OPINION),
+    ],
+)
+def test_feelings_are_not_in_filings(repo, searcher, text, verdict):  # noqa: F811
+    class Backend(Votes):
+        def complete(self, system, user, name, schema, sample=0, think=False):
+            if name == "Opinion":
+                return Reply(json.dumps({"why": "", "kind": "의견"}))
+            return Reply(claims(text, kind="의견").model_dump_json())
+
+    [result] = Verifier(Calculator(repo, MPLUS, "20261225"), searcher, LLMClient(Backend())).run(text)
+    assert [c.verdict for c in result.claims] == [verdict]
+
+
+def test_buying_what_the_filings_never_mention(repo, searcher):  # noqa: F811
+    """다른 회사를 인수한 일을 대고 틀렸다고 하지 않는다."""
+    class Backend(Votes):
+        def complete(self, system, user, name, schema, sample=0, think=False):
+            if name == "ClaimList":
+                return Reply(claims(text).model_dump_json())
+            return super().complete(system, user, name, schema, sample, think)
+
+    for text, verdict in (("2026년 드론 회사를 인수했다.", NO_EVIDENCE), ("2026년 이차전지 장비를 수출했다.", OPPOSITE)):
+        backend = Backend("틀리다", "틀리다", "틀리다")
+        [result] = Verifier(Calculator(repo, MPLUS, "20261225"), searcher, LLMClient(backend)).run(text)
+        assert [c.verdict for c in result.claims] == [verdict]
+
+
+def test_notes_on_the_evidence():
+    bought = replace(chunk("t", "패널 | 755"), lead="가. 주요 원재료 등의 현황", table=(Row(("패널",), (), 0),))
+    assert "값(단가)이 아니다" in show_chunk(bought, "패널 값은 내렸다") and "아니다" not in show_chunk(bought, "패널을 산다")
+    merged = chunk("p", "26년 9월 1일 5:1의 비율로 보통주를 병합하였습니다.")
+    assert "2026년 9월 1일 5:1(5주를 1주로)의 비율로" in show_chunk(merged, "2026년 9월 5주를 1주로 합쳤다")
+    assert "(5주를 1주로)" not in show_chunk(merged, "주식 수가 줄었다")
+    face = chunk("p", "1주의 액면 금액이 500원에서 5,000원으로 변경되었습니다.")
+    assert "5,000원으로(10주를 1주로) 변경" in show_chunk(face, "2026년 주식 열 주를 한 주로 합쳤다")
+    assert any("몫" in h or "차지한다" in h for h in kind_hints("고객 한 곳에서 매출의 30% 넘게 올렸다."))

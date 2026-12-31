@@ -17,7 +17,7 @@ _SCALES = {
     "백만": Decimal(10**6), "만": Decimal(10**4), "천": Decimal(10**3), "": Decimal(1),
 }
 _PART = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*(조|[천백십]?억|천만|백만|만|천)?")
-_APPROX = re.compile(r"약|대략|가량|쯤|안팎|내외|정도|[가-힣]*\s*여\s*원|\d여|억여|만여|조여")
+_APPROX = re.compile(r"약|대략|가량|쯤|안팎|내외|남짓|정도|[가-힣]*\s*여\s*원|\d여|억여|만여|조여")
 _LOSS = re.compile(r"손실|적자")
 _DOWN = re.compile(r"감소|줄|하락|축소|급감|내려|뒷걸음")
 
@@ -96,6 +96,16 @@ def rewrite(text: str, quantity: Quantity, actual: int | Decimal) -> str:
     return head + ("-" if actual < 0 and not in_words else "") + body
 
 
+FAR = Decimal("0.1")  # 어림한 숫자라도 이보다 벗어나면 다르다고 본다
+
+
+def roughly(value: Decimal, actual: int | Decimal, slack: Decimal = Decimal("0.03")) -> bool:
+    """"20%쯤", "약 296억 원"처럼 어림한 숫자가 맞는지. 20이나 70처럼 한 자리로 적은 수는 조금 더 너그럽게 본다."""
+    if len(f"{abs(value).normalize():f}".strip("0.").replace(".", "")) == 1:
+        slack = max(slack, Decimal("0.05"))
+    return abs(Decimal(actual) - value) <= abs(value) * slack
+
+
 def matches(quantity: Quantity, actual: int | Decimal) -> bool:
     steps = Decimal(actual) / quantity.step
     return steps.quantize(Decimal(1), ROUND_HALF_UP) * quantity.step == quantity.value
@@ -153,10 +163,17 @@ def compare_quantity(calc: Calculator, target: Target, quantity: Quantity) -> Co
             return Comparison("일치", answer, reason="뒷자리를 반올림하지 않고 버린 값입니다")
     if target.metric == "증가율" and abs(answer.value) >= 1000 and abs(answer.value - quantity.value) * 1000 <= abs(answer.value):
         return Comparison("일치", answer, reason="반올림한 금액으로 계산한 값으로 보입니다")
-    if quantity.approximate:
-        # "약"의 허용 폭은 파일럿에서 정한다. 그전에는 다르다고 단정하지 않는다.
-        return Comparison("확인 불가", answer, reason="'약'이 붙은 숫자라 사람이 확인해야 합니다")
+    if quantity.approximate and (rough := _rough(quantity, answer.value, answer)):
+        return rough
     return Comparison("다름", answer, cause=find_cause(calc, target, quantity))
+
+
+def _rough(quantity: Quantity, actual: int | Decimal, answer: Answer) -> Comparison | None:
+    if roughly(quantity.value, actual):
+        return Comparison("일치", answer)
+    if roughly(quantity.value, actual, FAR):
+        return Comparison("확인 불가", answer, reason="어림한 숫자인데 공시 값과 조금 달라 사람이 확인해야 합니다")
+    return None
 
 
 def compare_turn(calc: Calculator, target: Target, claimed: str) -> Comparison:
@@ -228,9 +245,30 @@ def compare_pair(
         moved = Decimal(moved) * 100 / Decimal(sizes[1])
     if matches(quantity, moved):
         return Comparison("일치", answer)
-    if quantity.approximate:
-        return Comparison("확인 불가", answer, reason="'약'이 붙은 숫자라 사람이 확인해야 합니다")
+    if quantity.approximate and (rough := _rough(quantity, moved, answer)):
+        return rough
     return Comparison("다름", answer)
+
+
+def compare_items(
+    calc: Calculator, item: str, other: str, period: Period, fs_div: str, share: Quantity, over: bool
+) -> Comparison:
+    """"부채가 자본보다 많다"처럼 같은 때의 두 금액을 견준 말. share는 두 번째 항목에 견준 크기(%)다."""
+    try:
+        first, second = (calc.amount(find_account(name).code, period, fs_div) for name in (item, other))
+    except NotFound as error:
+        return Comparison("확인 불가", None, reason=str(error))
+    if first.value is None or second.value is None:
+        return Comparison("확인 불가", first, reason=first.status or second.status)
+    times = f" ({first.value / second.value:.2f}배)" if share.value != 100 and second.value > 0 else ""
+    answer = replace(
+        first, value=None, status=f"{item} {won(first.value)}, {other} {won(second.value)}{times}",
+        formula=f"{first.formula}, 비교 {second.formula}", facts=first.facts + second.facts,
+        notes=tuple(dict.fromkeys((*first.notes, *second.notes))),
+    )
+    line = Decimal(second.value) * share.value / 100
+    right = first.value > line if over else first.value < line
+    return Comparison("일치" if right else "다름", answer)
 
 
 def compare_size(calc: Calculator, target: Target, quantity: Quantity, over: bool) -> Comparison:
