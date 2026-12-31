@@ -5,7 +5,7 @@ from collections.abc import Callable, Iterable
 from decimal import ROUND_HALF_UP, Decimal
 from itertools import combinations
 
-from tracer.llm.schemas import Finding, Judgement, NumberPair, Second
+from tracer.llm.schemas import Finding, Judged, Judgement, NumberPair, Second
 
 # 까닭에는 "내용이 없다"고 적고 답은 틀리다고 고르는 일이 있다
 _NOT_THERE = re.compile(r"(?:내용|언급|기록|사실|정보)[은는이가도]?\s*(?:전혀\s*)?없")
@@ -496,7 +496,7 @@ def settle_finding(
         or order is False or borrowed or other_side_only(quote, found.reason)
     )
     if answer == "맞다" and slipped:
-        return Judgement(label="모순", evidence=found.evidence, reason=found.reason)
+        return Judged(label="모순", evidence=found.evidence, reason=found.reason, lines=found.lines)
     if answer == "틀리다" and order and False not in results:
         if not _HOW_MUCH.search(quote) and not _NOT_THERE.search(found.reason):
             answer = "맞다"
@@ -507,10 +507,10 @@ def settle_finding(
     if answer == "틀리다" and results and all(results):
         # 주장한 숫자가 공시에 다 있는데 틀리다고 한다. 그 숫자가 적힌 줄만 두고 묻는다.
         if not slipped and (why := focus(same_as)):
-            return Judgement(label="지지", evidence=found.evidence, reason=why)
+            return Judged(label="지지", evidence=found.evidence, reason=why, lines=found.lines)
     reason = found.reason
     if answer == "틀리다" and (order is False or stayed(quote, reason)):
-        return Judgement(label="모순", evidence=found.evidence, reason=reason)
+        return Judged(label="모순", evidence=found.evidence, reason=reason, lines=found.lines)
     if answer == "틀리다":
         checked = [f"{claimed}: 공시{'에 같은 숫자가 있음' if same else '의 숫자와 다름'}"
                    for claimed, same in matched.items() if same is not None]
@@ -522,7 +522,7 @@ def settle_finding(
         if again.claim == "맞음" and not turned and not borrowed:
             answer, reason = "맞다", again.compare  # 처음 까닭은 틀리다는 것이라 다시 본 까닭을 보여 준다
     if answer == "틀리다" or False in results:
-        return Judgement(label="모순", evidence=found.evidence, reason=found.reason)
+        return Judged(label="모순", evidence=found.evidence, reason=found.reason, lines=found.lines)
     if None in results:
         return nothing
-    return Judgement(label="지지", evidence=found.evidence, reason=reason)
+    return Judged(label="지지", evidence=found.evidence, reason=reason, lines=found.lines)

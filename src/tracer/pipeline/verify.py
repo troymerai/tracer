@@ -28,9 +28,10 @@ from tracer.facts.compare import (
     signed,
 )
 from tracer.llm.client import LLMClient, LLMError, LLMUnavailable
-from tracer.llm.schemas import Claim, ClaimList, Judgement
+from tracer.llm.schemas import Claim, ClaimList, Judged, Judgement
 from tracer.pipeline.amounts import is_filed, mend, money_in, neat
 from tracer.pipeline.brief import read_brief
+from tracer.pipeline.explain import explain
 from tracer.pipeline.linking import Linked, link
 from tracer.pipeline.local import LocalJudge, in_digits, is_opinion, stray_chinese
 from tracer.pipeline.read import NumberClaim, find_periods, read_numbers, split_clauses
@@ -430,7 +431,7 @@ class Verifier:
             quote=claim.quote,
             verdict=verdict,
             evidence=tuple(dict.fromkeys(c.span_id for c in used)),
-            reason=_readable(judgement.reason, chunks),
+            reason=_readable(judgement, claim.quote, text, chunks),
             votes=votes,
             places=tuple(places.values())[::-1][:2],
             unsure=self._unsure(verdict, votes, text, names) or verdict == OPPOSITE and (
@@ -524,13 +525,18 @@ _PRICE = re.compile(r"가격|단가|값|비싸|싸[다진졌]|평균|[당]\s*\d"
 _SALES = re.compile(r"매출|팔[았린렸아]|판매")
 
 
-def _readable(reason: str, chunks: list[Chunk]) -> str:
-    """단위를 잘못 옮긴 금액을 고치고, 중국어가 섞인 문장은 빼고 보여 준다. 근거와 판정은 그대로 남는다."""
+def _readable(judgement: Judgement, quote: str, text: str, chunks: list[Chunk]) -> str:
+    """중국어가 섞인 문장은 빼고, 숫자는 공시의 칸에서 다시 가져와 보여 준다. 근거와 판정은 그대로 남는다."""
     sources, evidence = [(c.text, c.unit) for c in chunks], "\n".join(c.text for c in chunks)
-    reason = neat(mend(reason, sources, set().union(*(money_in(*s) for s in sources))))
-    if not stray_chinese(reason, evidence):
-        return reason
-    return " ".join(s for s in re.split(r"(?<=\.)\s+", reason) if not stray_chinese(s, evidence))
+    reason = neat(mend(judgement.reason, sources, set().union(*(money_in(*s) for s in sources))))
+    if stray_chinese(reason, evidence):
+        reason = " ".join(s for s in re.split(r"(?<=\.)\s+", reason) if not stray_chinese(s, evidence))
+    if judgement.label != "불충분":
+        used = [chunks[int(name[1:]) - 1] for name in judgement.evidence]
+        shown = "\n".join(show_chunk(c, text) for c in used)
+        lines = judgement.lines if isinstance(judgement, Judged) else []
+        reason = explain(reason, lines, quote, judgement.label, used, shown)
+    return neat(reason)
 
 
 def show_chunk(chunk: Chunk, sentence: str) -> str:

@@ -35,6 +35,12 @@ class Judgement(Strict):
     reason: str
 
 
+class Judged(Judgement):
+    """로컬 모델의 답을 코드가 다시 본 것. 모델에게 받는 모양이 아니다."""
+
+    lines: list[str] = []  # 모델이 근거에서 옮긴 줄
+
+
 class NumberPair(Strict):
     claimed: str
     filed: str

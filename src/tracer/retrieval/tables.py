@@ -312,16 +312,21 @@ def _in_eok(row: Row, cell: Cell, unit: str | None) -> str:
     """작은 모델은 31,000,000천원을 31억 원으로 읽기도 한다. 억 원으로 풀어 붙인다."""
     if unit is None:
         return ""
+    scale, number = cell_scale(row, cell, unit), cell.number
+    if scale is None or number is None or abs(number * scale) < 10**7:
+        return ""
+    return f"({_won(number * scale)})"
+
+
+def cell_scale(row: Row, cell: Cell, unit: str) -> int | None:
+    """칸의 값에 곱하면 원이 되는 수. 금액이 아니면 None."""
     names = " ".join([*row.name, *cell.head])
     own = _OWN_UNIT.search(names)
     scale = _SCALE.get(own.group(1) or "") if own else None
     pay = _PAY.search(cell.head[-1]) if cell.head else None  # "직원 1인평균급여액"은 직원 수가 아니라 금액이다
     if not own and (pay or not _NOT_MONEY.search(names)) and (table := _TABLE_UNIT.match(unit)):
         scale = _SCALE.get(table.group(1) or "")
-    number = cell.number
-    if scale is None or number is None or "%" in cell.value or "/" in cell.value or abs(number * scale) < 10**7:
-        return ""
-    return f"({_won(number * scale)})"
+    return None if "%" in cell.value or "/" in cell.value else scale
 
 
 def _won(amount: Decimal) -> str:

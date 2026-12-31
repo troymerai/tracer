@@ -394,13 +394,18 @@ def test_sentences_that_cannot_be_checked(verify):
         assert len(backend.asked) == 1
 
 
+def readable(reason, chunks):
+    judged = Judgement(label="지지", reason=reason, evidence=["E1"])
+    return _readable(judged, "주장", "주장", chunks)
+
+
 def test_reason_with_stray_chinese_is_left_out():
-    assert _readable("화성而不是에 짓지 않는다. 천안에 땅을 샀다.", [chunk("a#p-1", "천안 용지")]) == "천안에 땅을 샀다."
-    assert _readable("화성而不是에 짓지 않는다", [chunk("a#p-1", "천안 용지")]) == ""
-    assert _readable("제품은 Heat Exchanger 外이다", [chunk("a#p-1", "Heat Exchanger 外")]) == "제품은 Heat Exchanger 外이다"
+    assert readable("화성而不是에 짓지 않는다. 천안에 땅을 샀다.", [chunk("a#p-1", "천안 용지")]) == "천안에 땅을 샀다."
+    assert readable("화성而不是에 짓지 않는다", [chunk("a#p-1", "천안 용지")]) == ""
+    assert readable("제품은 Heat Exchanger 外이다", [chunk("a#p-1", "Heat Exchanger 外")]) == "제품은 Heat Exchanger 外이다"
 
 
 def test_wrong_unit_in_the_reason_is_corrected():
     table = replace(chunk("a#t-1", "건재 | 수출 | 57,286 | 27,627"), unit="백만원")
-    assert _readable("공시에는 수출이 57,286억 원으로 적혀 있습니다.", [table]) == "공시에는 수출이 573억 원으로 적혀 있습니다."
-    assert _readable("공시에는 수출이 572.9억 원으로 적혀 있습니다.", [table]) == "공시에는 수출이 572.9억 원으로 적혀 있습니다."
+    assert readable("공시에는 수출이 57,286억 원으로 적혀 있습니다.", [table]) == "공시에는 수출이 573억 원으로 적혀 있습니다."
+    assert readable("공시에는 수출이 572.9억 원으로 적혀 있습니다.", [table]) == "공시에는 수출이 572.9억 원으로 적혀 있습니다."

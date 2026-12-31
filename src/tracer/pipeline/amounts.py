@@ -20,7 +20,7 @@ _HOW_MANY = re.compile(r"(?<![\d.,])\d{1,2}\s*(?:개|곳|가지|종)(?!\s*[월�
 _ALL = re.compile(r"\s*(?:합\s*계|총\s*계|총\s*매출액?|계)\s*(?:\||$)")
 _UNREAD = re.compile(r"(\d[\d,]*)\s*(천|백만)\s*원")
 _MONEY = r"\d[\d,]*(?:\.\d+)?\s*(?:(?:조|억|만|백만|천)\s*)?원"
-_TWICE = re.compile(rf"(?<![\d,.])({_MONEY})\s*\(\s*({_MONEY})\s*\)")
+_TWICE = re.compile(rf"(?<![\d,.])({_MONEY})\s*\(\s*(?:약\s*)?({_MONEY})\s*\)")
 _LONG_EOK = re.compile(r"(\d{1,3}(?:,\d{3})+(?:\.\d+)?)\s*억\s*원")
 
 
@@ -143,7 +143,11 @@ def mend(answer: str, shown: list[tuple[str, str | None]], amounts: set[Decimal]
         return meant.pop() if len(meant) == 1 else match[0]
 
     answer = re.sub(r"(?<![\d,.])(\d{1,3}(?:,\d{3})+)\s*(?:조|[천백십]?억|천만|백만|만|천)\s*원", fix, answer)
-    return _TWICE.sub(_once, answer)
+    return once(answer)
+
+
+def once(text: str) -> str:
+    return _TWICE.sub(_once, text)
 
 
 def _once(match: re.Match) -> str:
@@ -153,6 +157,8 @@ def _once(match: re.Match) -> str:
         return match[0]
     if rounded({second}, first, step) or rounded({first}, second, exact):
         return match[1]
+    if step == 1:
+        return won(int(first))
     return won(int(second)) if exact == 1 else match[0]
 
 
