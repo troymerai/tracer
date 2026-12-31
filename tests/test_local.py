@@ -334,6 +334,21 @@ def test_reputation_is_not_in_filings(repo, searcher):  # noqa: F811
     assert [c.verdict for c in result.claims] == [UNKNOWN]
 
 
+def test_thinking_starts_as_soon_as_two_answers_differ():
+    thinking = threading.Event()
+
+    class Backend(Votes):
+        def complete(self, system, user, name, schema, sample=0, think=False):
+            if think:
+                thinking.set()
+            elif sample == 3:  # 셋째 답은 길게 생각하기를 시작한 뒤에야 온다
+                assert thinking.wait(5)
+            return super().complete(system, user, name, schema, sample, think)
+
+    backend = Backend("맞다", "틀리다", "맞다", thought="틀리다")
+    assert judged(backend) == "모순" and backend.thinking == 1
+
+
 def test_majority_is_used_when_thinking_fails():
     backend = Votes("맞다", "틀리다", "맞다")
     assert judged(backend) == "지지" and backend.thinking == 2  # 형식이 틀리면 한 번 다시 묻는다

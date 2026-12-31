@@ -16,8 +16,12 @@ from tracer.store.repo import Repo
 ConnectDart = Callable[[Repo], DartClient]
 
 
+# 요청 사이의 초. 1분에 600번을 넘지 않는다. 한 회사를 받는 데 60번쯤 부른다
+INTERVAL = 0.1
+
+
 def connect_dart(repo: Repo) -> DartClient:
-    return DartClient(load_api_key(), on_call=repo.log_call)
+    return DartClient(load_api_key(), on_call=repo.log_call, min_interval=INTERVAL)
 
 
 STOPPED = "받다가 멈췄습니다. 받은 것은 남아 있어 이어서 받을 수 있습니다."
@@ -73,7 +77,7 @@ class Fetcher:
         data_dir: Path,
         open_repo: Callable[[], Repo],
         connect: ConnectDart,
-        finished: Callable[[str], None],
+        finished: Callable[[str, bool], None],  # (종목코드, 달라진 공시가 있는지)
     ):
         self._data_dir = data_dir
         self._open_repo = open_repo
@@ -148,7 +152,7 @@ class Fetcher:
             repo = self._open_repo()
             client = self._connect(repo)
             result = fetch_company(repo, client, self._data_dir, fetch.company, step)
-            self._finished(fetch.company.stock_code)
+            self._finished(fetch.company.stock_code, result.changed)
             fetch.result = result
         except _Stopped:
             fetch.error = STOPPED

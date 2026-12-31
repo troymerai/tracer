@@ -33,7 +33,7 @@ let tab = 'draft';
 let stage = 'start'; // start, run, review
 let job = null;
 let result = null;
-let cur = 0; // 보고 있는 문장. -1이면 마침
+let cur = 0; // 보고 있는 문장. -1이면 마침이거나, 아직 확인할 문장이 나오지 않음
 let editing = false;
 const shown = { draft: null, ask: null }; // 탭마다 오른쪽에 띄운 근거
 
@@ -256,6 +256,7 @@ async function start() {
   watch(job);
 }
 function progress(state) {
+  $('going').textContent = `대조하는 중 (${state.done ?? 0}/${state.total ?? 0})`;
   $('wt').textContent = state.done ? `${state.step} (${state.done}/${state.total})` : state.step;
   if (state.done) {
     $('pg').max = state.total;
@@ -265,39 +266,53 @@ function progress(state) {
   }
 }
 async function watch(id) {
+  let seen = -1; // 받아 간 문장 수. 아직 받은 것이 없으면 -1
   while (job === id) {
     let state;
     try {
-      state = await api(`/api/jobs/${id}`);
+      state = await api(`/api/jobs/${id}?seen=${seen}`);
     } catch (error) {
       state = { error: error.message };
     }
     if (job !== id) return;
-    if (state.error) {
-      stop();
-      return fail(state.error);
-    }
-    if (state.result) {
-      result = state.result;
-      forget();
-      stage = 'review';
-      const first = toCheck()[0];
-      if (first === undefined) finish();
-      else pick(first);
-      return;
-    }
     progress(state);
-    await new Promise(done => setTimeout(done, 600));
+    if (state.part) {
+      seen = state.part.seen;
+      take(state.part);
+    }
+    if (state.result || state.error) return end(state.result ?? {}, state.error);
+    await new Promise(done => setTimeout(done, 300));
   }
 }
+// 끝난 문장부터 보여 준다. 나머지는 대조하는 동안에도 앞의 것을 고칠 수 있다.
+function take({ pieces, changed = {} }) {
+  const opened = !pieces && result.pieces[cur]?.waiting;
+  if (pieces) result = { pieces };
+  for (const [i, piece] of Object.entries(changed)) result.pieces[i] = piece;
+  stage = 'review';
+  if (pieces) cur = -1;
+  const next = cur < 0 ? nextOne() : undefined;
+  if (next !== undefined) pick(next);
+  else if (opened && !result.pieces[cur].waiting) pick(cur); // 기다리며 보고 있던 문장이 끝났다
+  else if (pieces) draw();
+  else redraw();
+}
+// 다 대조했거나, 그만두었거나, 하다가 멈췄다. 나온 결과가 있으면 남겨 둔다.
+function end(rest, problem = '') {
+  forget();
+  if (stage !== 'review') {
+    stage = 'start';
+    draw();
+    return fail(problem);
+  }
+  Object.assign(result, { ...rest, problem, pieces: rest.pieces?.map((p, i) => ({ ...p, ...kept(result.pieces[i]) })) ?? result.pieces });
+  if (cur < 0) finish();
+  else redraw();
+}
+const kept = ({ done, edited, open }) => ({ ...(done && { done, edited }), ...(open !== undefined && { open }) });
 function forget() {
   if (job) fetch(`/api/jobs/${job}`, { method: 'DELETE', keepalive: true }).catch(() => {});
   job = null;
-}
-function stop() {
-  forget();
-  stage = 'start';
-  draw();
 }
 
 /* ---------- 문장 고치기 ---------- */
@@ -315,7 +330,7 @@ const DONE = { fix: '고쳤습니다', source: '출처를 달았습니다', edit
 
 function sentence(i) {
   const piece = result.pieces[i];
-  const box = make('span', `s${i === cur ? ' on' : ''}`);
+  const box = make('span', `s${i === cur ? ' on' : ''}${piece.waiting ? ' wait' : ''}`);
   box.role = 'button';
   box.tabIndex = 0;
   box.dataset.i = i;
@@ -433,6 +448,13 @@ function card() {
     b.onclick = action;
     row.append(b);
   };
+  if (cur < 0 && job) {
+    const left = result.pieces.filter(p => p.waiting).length;
+    box.classList.add('calm');
+    box.append(make('p', 'h', toCheck().length ? '지금까지 나온 곳은 모두 확인했습니다' : '대조가 끝난 문장부터 보여 드립니다'));
+    box.append(make('p', '', `아직 ${left}문장을 대조하고 있습니다. 확인할 곳이 나오면 여기에 열립니다.`));
+    return box;
+  }
   if (cur < 0) {
     const checked = toCheck().map(i => result.pieces[i]);
     const all = checked.filter(isSentence), tables = checked.length - all.length;
@@ -443,8 +465,10 @@ function card() {
     const aside = result.pieces.filter(p => p.claims?.some(c => c.verdict === '확인 대상 아님')).length;
     if (aside) box.append(make('p', '', `전망, 주가, 투자의견을 말한 문장 ${aside}개는 공시로 확인할 수 없어 대조하지 않았습니다`));
     if (all.length) box.append(make('p', '', `고친 문장 ${all.length - kept}개, 그대로 둔 문장 ${kept}개`));
+    const skipped = result.pieces.filter(p => p.waiting).length;
+    if (skipped) box.append(make('p', '', `${(result.problem || '대조를 그만두었습니다').replace(/\.$/, '')}. ${skipped}문장은 대조하지 않았습니다`));
     const cost = result.cost ? `, 약 $${result.cost}` : '';
-    box.append(make('p', 'c', `${result.model}, 호출 ${result.calls}번${cost}`));
+    if (result.model) box.append(make('p', 'c', `${result.model}, 호출 ${result.calls}번${cost}`));
     if (result.notice) box.append(make('p', 'c', result.notice));
     button('고친 초안 복사', async event => {
       const target = event.currentTarget;
@@ -469,7 +493,7 @@ function card() {
   const next = nextOne();
   const move = () => (next === undefined
     ? button('확인 마치기', finish, true)
-    : button('다음 문장 보기', () => pick(next), true));
+    : button('다음 문장 보기', () => pick(nextOne()), true));
   const set = (done, edited) => {
     piece.done = done;
     piece.edited = edited;
@@ -502,6 +526,12 @@ function card() {
     return box;
   }
   if (!piece.check) box.classList.add('calm');
+  if (piece.waiting && job) {
+    box.append(make('p', 'h', '대조하는 중입니다'));
+    if (next !== undefined) move();
+    box.append(row);
+    return box;
+  }
   if (!isSentence(piece)) {
     piece.claims.forEach((claim, k) => {
       const one = claimBox(claim);
@@ -515,6 +545,8 @@ function card() {
   }
   if (piece.problem) {
     box.append(make('p', 'k', '대조하지 못함'), make('p', '', piece.problem));
+  } else if (piece.waiting) {
+    box.append(make('p', 'h', '대조하지 않은 문장입니다'));
   } else if (!piece.claims.length) {
     box.append(make('p', 'h', '대조할 내용이 없는 문장입니다'));
   }
@@ -534,15 +566,21 @@ function card() {
   box.append(row);
   return box;
 }
-function drawNote() {
+function drawBar() {
   const left = toCheck().filter(i => !result.pieces[i].done).length;
-  $('cnt').textContent = left ? `확인할 곳 ${left}개 남음` : '모두 확인함';
+  const skipped = job ? 0 : result.pieces.filter(p => p.waiting).length;
+  $('cnt').textContent = left ? `확인할 곳 ${left}개 남음`
+    : job ? '확인할 곳을 찾는 중' : skipped ? `대조하지 않은 문장 ${skipped}개` : '모두 확인함';
+  $('going').hidden = $('halt').hidden = !job;
   $('nums').replaceChildren(...toCheck().map(i => {
     const b = make('button', `${i === cur ? 'on ' : ''}${result.pieces[i].done ? 'ok' : ''}`, order(i));
     b.setAttribute('aria-label', `${order(i)}번 문장`);
     b.onclick = () => pick(i);
     return b;
   }));
+}
+function drawNote() {
+  drawBar();
   // 초안의 줄마다 문단 하나. 카드는 보고 있는 문장이 든 문단 바로 아래에 놓는다.
   const out = cur < 0 ? [card()] : [];
   let line = make('p'), inside = [];
@@ -575,6 +613,20 @@ function drawNote() {
   close();
   $('note').replaceChildren(...out);
 }
+// 문장이 끝날 때마다 달라진 곳만 바꾼다. 통째로 다시 그리면 누르던 단추와 쓰던 글이 사라진다.
+function redraw() {
+  if (tab !== 'draft') return;
+  drawBar();
+  for (const box of $('note').querySelectorAll('.s')) swap(box, sentence(+box.dataset.i));
+  if (!editing) swap($('card'), card());
+}
+function swap(old, fresh) {
+  if (old.outerHTML === fresh.outerHTML) return;
+  const places = box => [box, ...box.querySelectorAll('button, summary')];
+  const held = places(old).indexOf(document.activeElement);
+  old.replaceWith(fresh);
+  if (held >= 0) places(fresh)[held]?.focus({ preventScroll: true });
+}
 let picked = 0; // 표에서 누른 칸
 function pick(i, claim = 0) {
   cur = i;
@@ -584,6 +636,7 @@ function pick(i, claim = 0) {
   const bad = claims.filter(c => !CALM.includes(c.verdict));
   const first = isSentence(result.pieces[i]) ? [...bad, ...claims] : claims.slice(claim);
   shown.draft = first.flatMap(c => [...c.sources, ...c.places])[0] ?? null;
+  if (tab !== 'draft') return; // 질문하는 동안에는 골라 두기만 한다
   draw();
   const cell = document.querySelector('.part td.now'), wrap = cell?.closest('.tw');
   if (wrap) {
@@ -593,9 +646,12 @@ function pick(i, claim = 0) {
   $('card').scrollIntoView({ block: 'nearest' });
 }
 function finish() {
+  const next = nextOne();
+  if (next !== undefined) return pick(next); // 그사이 확인할 곳이 더 나왔다
   cur = -1;
   editing = false;
   shown.draft = null;
+  if (tab !== 'draft') return;
   draw();
   $('s-note').scrollTop = 0;
 }
@@ -841,6 +897,7 @@ function choose(picked) {
     company = { code: picked.code, name: picked.name, ready: Boolean(known), checked: known?.checked };
     localStorage.setItem('company', picked.code);
     newChat();
+    if (known) post(`/api/companies/${picked.code}/open`).catch(() => {}); // 누르기 전에 공시를 읽어 두게 한다
   }
   // 오늘 이미 확인한 회사는 다시 묻지 않는다. 버튼으로는 언제든 확인할 수 있다.
   const today = new Date().toLocaleDateString('sv');
@@ -1025,7 +1082,7 @@ $('txt').oninput = event => {
 };
 addEventListener('pagehide', forget);
 $('run').onclick = run;
-$('stop').onclick = stop;
+$('stop').onclick = $('halt').onclick = () => end({});
 $('note').onclick = event => {
   const box = event.target.closest('.s, td[data-claim]');
   if (box) pick(+box.dataset.i, +(box.dataset.claim ?? 0));

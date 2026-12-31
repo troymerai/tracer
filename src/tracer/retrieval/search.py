@@ -7,7 +7,7 @@ from datetime import date
 
 from rank_bm25 import BM25Okapi
 
-from tracer.dart_core.versions import parse_report_name, select_filing
+from tracer.dart_core.versions import Filing, parse_report_name, select_filing
 from tracer.drafts.sentences import shared_kiwi
 from tracer.retrieval.periods import ReportPeriod, no_quarters
 from tracer.retrieval.sounds import index, same_sound
@@ -465,15 +465,15 @@ def expand_query(query: str) -> str:
     return " ".join([query, *extra])
 
 
+def filings_at(repo: Repo, stock_code: str, as_of: str) -> list[Filing]:
+    """그날까지 나온 공시. 묶음마다 최신본만, 새것부터 준다."""
+    chosen = [select_filing(filings, as_of).filing for filings in repo.filing_groups(stock_code)]
+    return sorted(filter(None, chosen), key=lambda f: f.rcept_no, reverse=True)
+
+
 def load_chunks(repo: Repo, stock_code: str, as_of: str) -> list[Chunk]:
     """묶음마다 작성일 기준 최신본만 쓴다. 같은 글이 여러 보고서에 있으면 최근 것만 남긴다."""
-    chosen = []
-    for filings in repo.filing_groups(stock_code):
-        selected = select_filing(filings, as_of).filing
-        if selected:
-            chosen.append(selected)
-    chosen.sort(key=lambda f: f.rcept_no, reverse=True)
-
+    chosen = filings_at(repo, stock_code, as_of)
     month = repo.fiscal_month(repo.corp_code(stock_code))
     seen: set[tuple[str, str]] = set()
     chunks: list[Chunk] = []

@@ -1,6 +1,7 @@
 """화면 API와 질문 답변. 가짜 모델을 써서 인터넷 없이 돈다."""
 
 import io
+import threading
 import time
 import zipfile
 
@@ -17,7 +18,7 @@ from tracer.facts.compare import matches, parse_quantity, rewrite, signed, won
 from tracer.llm.client import LLMClient, LLMUnavailable
 from tracer.pipeline.amounts import made_up, mend, money_in, neat
 from tests.test_facts import MPLUS, repo  # noqa: F401
-from tests.test_verify import FakeBackend, claim, claims, searcher  # noqa: F401
+from tests.test_verify import CHUNKS, FakeBackend, claim, claims, searcher  # noqa: F401
 
 
 def question(kind="수치", **fields):
@@ -322,6 +323,54 @@ def test_draft_goes_through_the_page(site):
     assert checked[0]["claims"][0]["sources"][0]["spans"]
     client.delete(f"/api/jobs/{job}")
     assert client.get(f"/api/jobs/{job}").status_code == 404
+
+
+def test_finished_sentences_are_shown_while_the_rest_is_checked(site):
+    client, backend, code = site
+    go_on = threading.Event()
+    answer = backend.complete
+
+    def slow(*args):
+        assert go_on.wait(10)
+        return answer(*args)
+
+    backend.complete = slow
+    backend.answers += [claims(claim("전망은 밝다", "의견"))]
+    text = "2026년 3분기 매출은 늘었다. 전망은 밝다."
+    order = {"company": code, "as_of": "2026-12-25", "model": "gpt-6-luna", "text": text}
+    job = client.post("/api/verifications", json=order).json()["id"]
+    for _ in range(200):
+        state = client.get(f"/api/jobs/{job}").json()
+        if state["part"]:
+            break
+        time.sleep(0.02)
+    assert state["result"] is None and state["part"]["seen"] == 1
+    first, gap, second = state["part"]["pieces"]
+    assert first["check"] and "waiting" not in first
+    assert second["waiting"] and second["text"] == "전망은 밝다."
+    assert client.get(f"/api/jobs/{job}?seen=1").json()["part"] == {"changed": {}, "seen": 1}
+    go_on.set()
+    result = wait(client, job)["result"]
+    assert client.get(f"/api/jobs/{job}?seen=1").json()["part"]["changed"] == {"2": result["pieces"][2]}
+    assert not any(p.get("waiting") for p in result["pieces"])
+
+
+def test_filings_are_read_once_and_ahead(tmp_path, repo, monkeypatch):  # noqa: F811
+    path = repo.db.execute("PRAGMA database_list").fetchone()[2]
+    code = repo.db.execute("SELECT stock_code FROM filing WHERE corp_code = ?", (MPLUS,)).fetchone()[0]
+    monkeypatch.setattr(server.Library, "repo", lambda self: server.Repo(server.Path(path)))
+    read = []
+    monkeypatch.setattr(server, "load_chunks", lambda *args: read.append(args) or time.sleep(0.1) or CHUNKS)
+    library = server.Library(tmp_path)
+    library.prepare(code, "20261225")
+    while not read:
+        time.sleep(0.01)
+    made = library.searcher(repo, code, "20261225")  # 읽는 중이면 기다렸다가 같은 것을 쓴다
+    assert library.searcher(repo, code, "20261224") is made and len(read) == 1
+    library.fetched(code, changed=False)
+    assert library.searcher(repo, code, "20261225") is made and len(read) == 1
+    library.fetched(code, changed=True)
+    assert library.searcher(repo, code, "20261225") is not made and len(read) == 2
 
 
 def test_local_model_off_sends_nothing(site):

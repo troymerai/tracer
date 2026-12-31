@@ -7,7 +7,7 @@
 
 import re
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from tracer.llm.client import LLMClient, LLMError
 from tracer.llm.schemas import Finding, Judgement, Opinion, Same, Second
@@ -87,14 +87,25 @@ class LocalJudge:
         self.user = f"<도움말>\n{lines}\n</도움말>\n{user}" if tips else user
 
     def run(self) -> Judgement:
-        with ThreadPoolExecutor(VOTES) as pool:
-            answers = list(pool.map(self._try, range(self.first, self.first + VOTES)))
+        thought = None
+        with ThreadPoolExecutor(VOTES + 1) as pool:
+            waiting = [pool.submit(self._try, i) for i in range(self.first, self.first + VOTES)]
+            labels = set()
+            for future in as_completed(waiting):
+                labels |= {a.label for a in [future.result()] if isinstance(a, Judgement)}
+                if len(labels) > 1 and thought is None:
+                    # 이미 갈렸으니 남은 답을 기다리지 않고 길게 생각하기를 시작한다
+                    thought = pool.submit(self._think)
+            answers = [future.result() for future in waiting]
         usable = [a for a in answers if isinstance(a, Judgement)]
         counts = Counter(a.label for a in usable)
         self.votes = tuple(a.label for a in usable)
         top = max(counts.values(), default=0)
         most = next((a for a in usable if counts[a.label] == top), None)
-        answer = most if len(counts) == 1 else self._think() or most
+        if len(counts) == 1:
+            answer = most
+        else:
+            answer = (thought.result() if thought else self._think()) or most
         if answer is None:
             raise answers[0]
         return answer

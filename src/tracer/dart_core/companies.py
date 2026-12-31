@@ -4,6 +4,7 @@ import re
 import time
 import zipfile
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
 from lxml import etree
@@ -45,7 +46,6 @@ class Company:
 class CompanyList:
     def __init__(self, data_dir: Path):
         self._path = data_dir / "corp_code.zip"
-        self._loaded: tuple[float, list[Company]] = (0.0, [])
 
     def older_than(self, days: float) -> bool:
         return not self._path.exists() or time.time() - self._path.stat().st_mtime > days * DAY
@@ -54,10 +54,7 @@ class CompanyList:
         write_atomic(self._path, client.get_zip("corpCode.xml"))
 
     def all(self) -> list[Company]:
-        stamp = self._path.stat().st_mtime
-        if self._loaded[0] != stamp:
-            self._loaded = (stamp, _read(self._path))
-        return self._loaded[1]
+        return _read(self._path, self._path.stat().st_mtime_ns)
 
     def get(self, stock_code: str) -> Company | None:
         return next((c for c in self.all() if c.stock_code == stock_code), None)
@@ -101,7 +98,9 @@ def find_company(client: DartClient, data_dir: Path, query: str) -> Company:
     return found[0]
 
 
-def _read(path: Path) -> list[Company]:
+@lru_cache(maxsize=2)
+def _read(path: Path, changed: int) -> list[Company]:
+    """회사 11만 곳이 든 파일이라 읽는 데 1초가 넘는다. 파일이 바뀔 때만 다시 읽는다."""
     with zipfile.ZipFile(path) as archive:
         root = etree.fromstring(archive.read(archive.namelist()[0]))
     companies = []

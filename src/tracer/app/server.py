@@ -3,9 +3,12 @@
 초안과 채팅은 디스크에 쓰지 않는다. 대조 결과는 메모리에만 두고 화면을 떠나면 지운다.
 """
 
+import sqlite3
 import threading
 import uuid
 from collections import OrderedDict
+from concurrent.futures import Future
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -26,7 +29,7 @@ from tracer.dart_core.client import DartError
 from tracer.dart_core.companies import Company as Listed
 from tracer.dart_core.companies import listed_names
 from tracer.drafts.extract import MAX_BYTES, DraftError, read_draft
-from tracer.drafts.sentences import is_heading, split_sentences
+from tracer.drafts.sentences import is_heading, shared_kiwi, split_sentences
 from tracer.facts.calc import Calculator
 from tracer.facts.more import TableCalculator
 from tracer.llm.client import LLMClient, LLMError, LLMUnavailable
@@ -36,7 +39,7 @@ from tracer.pipeline.fetch import explain
 from tracer.pipeline.tables import TableChecker
 from tracer.pipeline.verify import SentenceResult, Verifier
 from tracer.retrieval.rerank import OFF, connect_reranker
-from tracer.retrieval.search import Searcher, load_chunks
+from tracer.retrieval.search import Searcher, filings_at, load_chunks
 from tracer.store.repo import Repo
 
 STATIC = Path(__file__).with_name("static")
@@ -78,7 +81,19 @@ class Job:
     done: int = 0
     error: str = ""
     result: dict | None = None
+    pieces: list[dict] = field(default_factory=list)  # 초안의 조각. 문장이 끝날 때마다 결과로 바뀐다
+    finished: list[int] = field(default_factory=list)  # 끝난 차례대로, 몇 번째 조각인지
+    showing: bool = False  # 보여 줄 만한 결과가 하나라도 나왔는지
     stop: threading.Event = field(default_factory=threading.Event)
+
+    def part(self, seen: int) -> dict | None:
+        """지금까지 나온 결과. seen은 화면이 받아 간 문장 수다. 처음(-1)이면 전부, 아니면 그 뒤에 끝난 것만 준다."""
+        if not self.showing:
+            return None
+        count = len(self.finished)  # 세는 동안에도 문장이 끝난다. 덜 센 것은 다음번에 준다
+        if seen < 0:
+            return {"pieces": self.pieces, "seen": count}
+        return {"changed": {i: self.pieces[i] for i in self.finished[seen:count]}, "seen": count}
 
 
 class Library:
@@ -86,7 +101,8 @@ class Library:
 
     def __init__(self, data_dir: Path):
         self.data_dir = data_dir
-        self._searchers: OrderedDict[tuple[str, str], Searcher] = OrderedDict()
+        # (종목코드, 읽은 공시들) → 찾을 준비가 된 것. 만드는 동안 부르면 다 될 때까지 기다린다
+        self._searchers: OrderedDict[tuple[str, ...], Future] = OrderedDict()
         self._lock = threading.Lock()
 
     def repo(self) -> Repo:
@@ -99,30 +115,57 @@ class Library:
             names[code] = folder.name.partition("_")[2] if folder else code
         return names
 
-    def forget(self, stock_code: str) -> None:
-        """새 공시를 받았으니 예전에 나눈 낱말은 버린다."""
+    def fetched(self, stock_code: str, changed: bool) -> None:
+        """새 공시를 받았으면 예전에 나눈 낱말은 버리고 새로 준비한다."""
         with self._lock:
-            for key in [k for k in self._searchers if k[0] == stock_code]:
+            for key in [k for k in self._searchers if changed and k[0] == stock_code]:
                 del self._searchers[key]
+        self.prepare(stock_code, f"{date.today():%Y%m%d}")
+
+    def prepare(self, stock_code: str, as_of: str) -> None:
+        """회사를 고르면 뒤에서 미리 읽어 둔다. 대조나 질문을 누를 때쯤이면 끝나 있다."""
+        def work() -> None:
+            repo = self.repo()
+            try:
+                self.searcher(repo, stock_code, as_of)
+            except sqlite3.Error:
+                pass  # 정말로 쓸 때 다시 읽고, 그때도 안 되면 알린다
+            finally:
+                repo.close()
+
+        threading.Thread(target=work, daemon=True).start()
 
     def searcher(self, repo: Repo, stock_code: str, as_of: str) -> Searcher:
-        key = (stock_code, as_of)
+        # 작성일이 달라도 읽을 공시가 같으면 다시 만들지 않는다
+        key = (stock_code, *(f.rcept_no for f in filings_at(repo, stock_code, as_of)))
         with self._lock:
-            if key not in self._searchers:
-                self._searchers[key] = Searcher(load_chunks(repo, stock_code, as_of))
+            mine = key not in self._searchers
+            made = self._searchers.setdefault(key, Future())
             self._searchers.move_to_end(key)
             while len(self._searchers) > 3:
                 self._searchers.popitem(last=False)
-            return self._searchers[key]
+        if mine:
+            try:
+                made.set_result(Searcher(load_chunks(repo, stock_code, as_of)))
+            except BaseException as error:
+                with self._lock:
+                    self._searchers.pop(key, None)
+                made.set_exception(error)
+        return made.result()
 
 
 def create_app(
     data_dir: Path = DATA_DIR, connect_model=connect, connect_dart=connect_dart
 ) -> FastAPI:
-    app = FastAPI(title="Tracer", docs_url=None, redoc_url=None, openapi_url=None)
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        threading.Thread(target=load_tools, daemon=True).start()
+        yield
+
+    app = FastAPI(title="Tracer", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     library = Library(data_dir)
     jobs: OrderedDict[str, Job] = OrderedDict()
-    fetcher = Fetcher(data_dir, library.repo, connect_dart, library.forget)
+    fetcher = Fetcher(data_dir, library.repo, connect_dart, library.fetched)
 
     @app.middleware("http")
     async def only_this_pc(request: Request, call_next):
@@ -198,6 +241,18 @@ def create_app(
             "maybe": [company_view(c, ready) for c in found.maybe],
         }
 
+    @app.post("/api/companies/{code}/open")
+    def open_company(code: str) -> dict:
+        """화면에서 회사를 골랐다. 대조를 누르기 전에 공시를 읽어 둔다."""
+        repo = library.repo()
+        try:
+            ready = code in repo.stock_codes()
+        finally:
+            repo.close()
+        if ready:
+            library.prepare(code, f"{date.today():%Y%m%d}")
+        return {"ready": ready}
+
     @app.post("/api/companies/{code}/fetch")
     def fetch(code: str) -> dict:
         repo = library.repo()
@@ -264,13 +319,14 @@ def create_app(
         return {"id": job_id}
 
     @app.get("/api/jobs/{job_id}")
-    def job_state(job_id: str) -> dict:
+    def job_state(job_id: str, seen: int = -1) -> dict:
         job = jobs.get(job_id)
         if not job:
             raise HTTPException(404, "대조 결과가 없습니다. 다시 시작해 주세요.")
+        error, result = job.error, job.result  # 끝났는지 먼저 보아야 마지막 문장을 빠뜨리지 않는다
         return {
             "step": job.step, "done": job.done, "total": job.total,
-            "error": job.error, "result": job.result,
+            "part": job.part(seen), "error": error, "result": result,
         }
 
     @app.delete("/api/jobs/{job_id}")
@@ -344,6 +400,13 @@ def create_app(
     return app
 
 
+def load_tools() -> None:
+    """처음 쓸 때 1초씩 걸리는 것들을 화면이 열리는 동안 불러 둔다."""
+    import openai  # noqa: F401
+
+    shared_kiwi()
+
+
 def company_view(company: Listed, ready: dict[str, str]) -> dict:
     return {
         "code": company.stock_code, "name": company.name,
@@ -357,9 +420,14 @@ def run_job(
     repo = library.repo()
 
     def report(result: SentenceResult) -> None:
-        job.done += not is_heading(result.sentence.text)
         if job.stop.is_set():
             raise Stopped
+        place, counted = places[result.sentence.number - 1], not is_heading(result.sentence.text)
+        job.pieces[place] = views.sentence_view(repo, result)
+        job.finished.append(place)
+        job.done += counted
+        # 모델이 꺼져 모든 문장을 대조하지 못했으면 결과 대신 까닭만 보여 준다
+        job.showing = job.showing or counted and not result.problem
 
     try:
         as_of = f"{wanted.as_of:%Y%m%d}"
@@ -379,13 +447,15 @@ def run_job(
         if job.stop.is_set():
             return
         job.step = "문장을 공시와 비교하는 중입니다"
+        job.pieces, places = views.draft_pieces(text, split_sentences(text, marks), parts)
+        job.showing = bool(parts)
         results = Verifier(calc, searcher, llm, listed_names(library.data_dir)).run(text, report, marks)
         if results and all(r.problem for r in results):
             job.error = results[0].problem
             return
         cost = llm.usage.cost(llm.backend.model)
         job.result = {
-            "pieces": views.draft_view(repo, text, results, parts),
+            "pieces": job.pieces,
             "model": llm.backend.model,
             "calls": llm.usage.calls,
             "cost": f"{cost:.4f}" if cost is not None else "",

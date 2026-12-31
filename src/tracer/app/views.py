@@ -9,6 +9,7 @@ from lxml import html as lxml_html
 
 from tracer.app.forms import ChartForm, TableForm
 from tracer.chat.answer import with_topic
+from tracer.drafts.sentences import Sentence
 from tracer.facts.calc import Answer
 from tracer.facts.compare import won
 from tracer.pipeline.charts import Doubt
@@ -39,10 +40,13 @@ TO_CHECK = (DIFFERENT, OPPOSITE, NO_EVIDENCE, UNKNOWN)
 _DOC_ID = re.compile(r"\d{14}(?:_\d+)?")
 
 
-def draft_view(
-    repo: Repo, text: str, results: list[SentenceResult], parts: dict[str, dict] | None = None
-) -> list[dict]:
-    """초안을 문장, 표, 그래프와 그 사이의 글로 나눈다. 이어 붙이면 원래 초안이 된다."""
+def draft_pieces(
+    text: str, sentences: list[Sentence], parts: dict[str, dict] | None = None
+) -> tuple[list[dict], list[int]]:
+    """초안을 문장, 표, 그래프와 그 사이의 글로 나눈다. 이어 붙이면 원래 초안이 된다.
+
+    문장은 아직 대조하지 않은 것으로 두고, 문장마다 몇 번째 조각인지 함께 준다.
+    """
     def between(piece: str):
         """parts는 표나 그래프가 있던 줄 → 화면에 보일 것."""
         for i, line in enumerate(piece.split("\n")):
@@ -51,17 +55,25 @@ def draft_view(
             if line:
                 yield {"text": line, **(parts or {}).get(line, {})}
 
-    pieces = []
+    pieces, places = [], []
     position = 0
-    for result in results:
-        sentence = result.sentence
+    for sentence in sentences:
         if sentence.start > position:
             pieces += between(text[position : sentence.start])
-        pieces.append(sentence_view(repo, result))
+        places.append(len(pieces))
+        pieces.append(waiting_view(sentence))
         position = sentence.end
     if position < len(text):
         pieces += between(text[position:])
-    return pieces
+    return pieces, places
+
+
+def waiting_view(sentence: Sentence) -> dict:
+    """아직 대조하지 않은 문장."""
+    return {
+        "number": sentence.number, "text": sentence.text, "parts": _marked(sentence.text, []), "check": False,
+        "problem": "", "unchecked": [], "fixed": "", "claims": [], "waiting": True,
+    }
 
 
 def table_view(repo: Repo, form: TableForm, checker: TableChecker) -> dict:

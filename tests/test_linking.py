@@ -153,6 +153,15 @@ def test_sentences_run_together_and_come_back_in_order(repo):  # noqa: F811
     assert (llm.usage.calls, llm.usage.input_tokens) == (4, 4)
 
 
+def test_sentences_that_need_no_model_come_first(repo):  # noqa: F811
+    seen = []
+    text = "\n".join(["첫째 공장이 좋다."] * 6 + ["2026년 3분기 매출은 늘었다."])
+    Verifier(Calculator(repo, MPLUS, "20261225"), Searcher(CHUNKS), LLMClient(SlowBackend())).run(
+        text, lambda result: seen.append(result.sentence.number)
+    )
+    assert seen[0] == 7
+
+
 def test_nothing_more_is_asked_after_the_model_is_gone(repo):  # noqa: F811
     llm = LLMClient(SlowBackend())
     text = "\n".join(["멈춤이 좋다."] + [f"공장 {i}번이 좋다." for i in range(20)])

@@ -29,6 +29,7 @@ class FetchResult:
     first: bool
     filings: int  # 받아 둔 공시 전체
     added: int  # 이번에 새로 더한 공시
+    changed: bool  # 새로 나누었거나 다시 나눈 공시가 있는지
     notes: list[str] = field(default_factory=list)  # 자료가 없어 빠진 것
 
 
@@ -46,7 +47,7 @@ def fetch_company(
     repo.save_filings(synced.items)
     parsed = ingest_company(repo, data_dir, code, step=step)
     repo.finish_fetch(code)
-    return FetchResult(first, len(synced.items), parsed.added, _missing(synced))
+    return FetchResult(first, len(synced.items), parsed.added, parsed.parsed > 0, _missing(synced))
 
 
 def _missing(synced: SyncResult) -> list[str]:

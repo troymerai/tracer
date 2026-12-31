@@ -2,10 +2,11 @@
 
 import re
 from collections.abc import Callable, Collection
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field, replace
 from decimal import ROUND_HALF_UP, Decimal
 from difflib import SequenceMatcher
+from threading import Lock
 
 from tracer.drafts.names import called, other_name, subject_firm, written_as
 from tracer.drafts.sentences import Sentence, is_heading, split_sentences
@@ -42,7 +43,7 @@ from tracer.retrieval.tables import describe, in_eok
 CLAIM_PROMPT = "claims_v3"
 JUDGE_PROMPT = "judge_v3"
 TOGETHER = 4  # 함께 대조하는 문장 수
-TOGETHER_LOCAL = 8  # 로컬 모델은 함께 물을수록 빠르다. 같은 10문장이 넷이면 43초, 여덟이면 24초
+TOGETHER_LOCAL = 20  # 로컬 모델은 함께 물을수록 빠르다. 넘치는 것은 모델 서버가 줄을 세운다
 TOP = 5  # 모델에 주는 근거 수. 7개로 늘리면 헷갈려서 더 틀린다
 
 # 3년치 공시만으로는 확인할 수 없는 말
@@ -107,6 +108,8 @@ class Verifier:
         self.last_period = calc.last_period()
         self.firms = frozenset(firms)
         self.sample = 0  # 1부터는 번호마다 조금씩 다른 답을 받는다
+        self._searches: dict[str, Future] = {}
+        self._lock = Lock()
         name = calc.repo.company_name(calc.corp_code) if calc.repo else ""
         self.names = tuple({n for n in (name, re.sub(r"\(주\)|㈜|주식회사", "", name).strip()) if n})
 
@@ -137,15 +140,21 @@ class Verifier:
                 result.problem = stopped = str(error)
             return result
 
-        with ThreadPoolExecutor(TOGETHER_LOCAL if self.llm.backend.local else TOGETHER) as pool:
-            waiting = [pool.submit(check, i) for i in range(len(sentences))]
+        def slow(i: int) -> bool:
+            return not (is_heading(linked[i].original) or outside[i] or others[i]) and self._read(linked[i].text)[1]
+
+        many = TOGETHER_LOCAL if self.llm.backend.local else TOGETHER
+        with ThreadPoolExecutor(many) as pool, ThreadPoolExecutor(many) as self._ahead:
+            # 코드만으로 끝나는 문장을 먼저 한다. 모델을 기다리는 문장 뒤에 세우면 그만큼 늦게 보인다
+            waiting = {i: pool.submit(check, i) for i in sorted(range(len(sentences)), key=slow)}
             try:
-                for future in as_completed(waiting):  # 먼저 끝난 문장부터 알린다
+                for future in as_completed(waiting.values()):  # 먼저 끝난 문장부터 알린다
                     report(future.result())
             except BaseException:
                 pool.shutdown(wait=False, cancel_futures=True)
+                self._ahead.shutdown(wait=False, cancel_futures=True)
                 raise
-        return [future.result() for future in waiting]
+        return [waiting[i].result() for i in range(len(sentences))]
 
     def _sentence(
         self, result, linked: Linked, outside: str, other: str, title: str, before: list[str], first_period
@@ -165,9 +174,12 @@ class Verifier:
         read, left = self._read(text)
         checked = [self._read_number(c, first_period) for c in read]
         if left:
-            for claim in self._claims(text, context):
-                if not any(_same_part(claim.quote, c.quote) for c in read):
-                    checked.append(self._check(claim, text, first_period, not context))
+            self._search(text)  # 주장을 나누는 동안 근거도 함께 찾는다
+            claims = [c for c in self._claims(text, context) if not any(_same_part(c.quote, r.quote) for r in read)]
+            if claims:
+                # 한 문장의 주장들도 함께 본다. 차례로 보면 마지막 문장 하나가 오래 끈다
+                with ThreadPoolExecutor(len(claims)) as pool:
+                    checked += pool.map(lambda c: self._check(c, text, first_period, not context), claims)
         if linked.cuts:
             quotes = [linked.back(c.quote) for c in checked]
             checked = [replace(c, quote=q, notes=(*linked.notes_for(q), *c.notes)) for c, q in zip(checked, quotes)]
@@ -250,6 +262,13 @@ class Verifier:
                 ]
             found += claims
         return found, left
+
+    def _search(self, text: str) -> Future:
+        """문장으로 근거를 찾는다. 한 문장에서 주장이 여럿 나와도 한 번만 찾는다."""
+        with self._lock:
+            if text not in self._searches:
+                self._searches[text] = self._ahead.submit(self.searcher.search, text, TOP, self._names(text))
+            return self._searches[text]
 
     def _names(self, text: str) -> tuple[str, ...]:
         """공시에 적힌 회사 이름과, 이 문장에서 회사를 부르는 말."""
@@ -388,7 +407,7 @@ class Verifier:
     def _fact(self, claim: Claim, text: str) -> ClaimResult:
         # quote에는 "어느 토지의" 같은 말이 빠져 있을 수 있어 문장 전체로 찾는다.
         names = self._names(text)
-        chunks = self.searcher.search(text, TOP, names)
+        chunks = self._search(text).result()
         looked = chunks
         if self._too_old(claim.quote, chunks):
             return _unknown(claim, f"받아 둔 {KEPT_YEARS}년치 공시보다 오래된 때를 말합니다")
