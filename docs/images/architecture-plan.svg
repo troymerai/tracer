@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 596" width="1000" height="596" role="img" aria-labelledby="t d" font-family="Pretendard, 'Malgun Gothic', 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif">
-<title id="t">Tracer의 배포용 구조 계획</title>
-<desc id="d">아직 만들지 않은 계획. 초대한 사람이 이메일로 로그인해 PC 한 대에서 돌아가는 Tracer에 접속하고, 대조와 공시 받기는 줄을 서서 차례로 처리한다.</desc>
+<title id="t">Tracer의 배포 계획</title>
+<desc id="d">아직 구현하지 않은 계획. 초대한 사용자가 이메일로 로그인해 PC 한 대에서 실행되는 Tracer에 접속하고, 대조와 공시 받기는 요청 순서대로 처리한다.</desc>
 <defs>
 <marker id="navy" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#27378c"/></marker>
 <marker id="green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#3b7f5e"/></marker>
@@ -8,7 +8,7 @@
 </defs>
 <rect width="1000" height="596" rx="12" fill="#fff"/>
 <rect x="10" y="10" width="980" height="34" rx="8" fill="#fdf1ea" stroke="none" stroke-width="1.3"/>
-<text x="500" y="32" font-size="14" fill="#a63c0c" text-anchor="middle" font-weight="700">아직 만들지 않은 계획: 초대한 몇 사람에게 먼저 열어 보는 단계</text>
+<text x="500" y="32" font-size="14" fill="#a63c0c" text-anchor="middle" font-weight="700">배포 계획(미구현): 초대한 사용자에게 먼저 공개하는 단계</text>
 <rect x="10" y="60" width="126" height="130" rx="12" fill="none" stroke="#9a9aa2" stroke-width="1.6" stroke-dasharray="6 5"/>
 <text x="22" y="82" font-size="13" fill="#565b66" text-anchor="start" font-weight="700">인터넷</text>
 <rect x="20" y="94" width="106" height="84" rx="8" fill="#e6e5fc" stroke="#5148c8" stroke-width="1.6"/>
@@ -16,7 +16,7 @@
 <text x="73.0" y="143.0" font-size="12" fill="#565b66" text-anchor="middle">초대한 사람의</text>
 <text x="73.0" y="159.0" font-size="12" fill="#565b66" text-anchor="middle">브라우저</text>
 <rect x="178" y="60" width="148" height="130" rx="12" fill="none" stroke="#c2470f" stroke-width="1.6" stroke-dasharray="6 5"/>
-<text x="190" y="82" font-size="13" fill="#a63c0c" text-anchor="start" font-weight="700">입구 (Cloudflare)</text>
+<text x="190" y="82" font-size="13" fill="#a63c0c" text-anchor="start" font-weight="700">인증 (Cloudflare)</text>
 <rect x="188" y="94" width="128" height="84" rx="8" fill="#dcf8e6" stroke="#22834a" stroke-width="1.6"/>
 <text x="252.0" y="125.0" font-size="14.5" fill="#16181d" text-anchor="middle" font-weight="700">이메일 로그인</text>
 <text x="252.0" y="143.0" font-size="12" fill="#565b66" text-anchor="middle">초대한 이메일만</text>
@@ -24,40 +24,40 @@
 <rect x="366" y="60" width="480" height="526" rx="12" fill="none" stroke="#27378c" stroke-width="1.6" stroke-dasharray="6 5"/>
 <text x="380" y="82" font-size="13" fill="#27378c" text-anchor="start" font-weight="700">PC 한 대</text>
 <rect x="392" y="94" width="228" height="50" rx="8" fill="#dcf8e6" stroke="#22834a" stroke-width="1.6"/>
-<text x="506.0" y="116.0" font-size="14.5" fill="#16181d" text-anchor="middle" font-weight="700">연결 통로</text>
-<text x="506.0" y="134.0" font-size="12" fill="#565b66" text-anchor="middle">PC가 먼저 밖으로 연결</text>
+<text x="506.0" y="116.0" font-size="14.5" fill="#16181d" text-anchor="middle" font-weight="700">터널</text>
+<text x="506.0" y="134.0" font-size="12" fill="#565b66" text-anchor="middle">PC에서 외부로 연결</text>
 <rect x="380" y="162" width="252" height="414" rx="12" fill="#f7f9ff" stroke="#2f62d0" stroke-width="1.6" stroke-dasharray="6 5"/>
 <text x="392" y="183" font-size="13" fill="#2f62d0" text-anchor="start" font-weight="700">Tracer</text>
 <rect x="392" y="194" width="228" height="45" rx="8" fill="#fdf0c8" stroke="#a8641a" stroke-width="1.6"/>
 <text x="506.0" y="213.5" font-size="14.5" fill="#16181d" text-anchor="middle" font-weight="700">웹 화면</text>
-<text x="506.0" y="231.5" font-size="12" fill="#565b66" text-anchor="middle">로그인한 사람에게 열기</text>
+<text x="506.0" y="231.5" font-size="12" fill="#565b66" text-anchor="middle">로그인한 사용자에게 공개</text>
 <rect x="392" y="258" width="228" height="45" rx="8" fill="#dcf8e6" stroke="#22834a" stroke-width="1.6"/>
-<text x="506.0" y="277.5" font-size="14.5" fill="#16181d" text-anchor="middle" font-weight="700">대조 줄 세우기</text>
-<text x="506.0" y="295.5" font-size="12" fill="#565b66" text-anchor="middle">한 사람에 하나씩 차례로</text>
+<text x="506.0" y="277.5" font-size="14.5" fill="#16181d" text-anchor="middle" font-weight="700">작업 대기열</text>
+<text x="506.0" y="295.5" font-size="12" fill="#565b66" text-anchor="middle">사용자별로 하나씩 처리</text>
 <rect x="392" y="322" width="228" height="45" rx="8" fill="#dbe7fd" stroke="#2f62d0" stroke-width="1.6"/>
-<text x="506.0" y="341.5" font-size="14.5" fill="#16181d" text-anchor="middle" font-weight="700">근거 찾기와 숫자 견주기</text>
-<text x="506.0" y="359.5" font-size="12" fill="#565b66" text-anchor="middle">지금 코드 그대로</text>
+<text x="506.0" y="341.5" font-size="14.5" fill="#16181d" text-anchor="middle" font-weight="700">근거 찾기와 숫자 비교</text>
+<text x="506.0" y="359.5" font-size="12" fill="#565b66" text-anchor="middle">현재 코드 유지</text>
 <rect x="392" y="386" width="228" height="45" rx="8" fill="#fdf0c8" stroke="#a8641a" stroke-width="1.6"/>
-<text x="506.0" y="405.5" font-size="14.5" fill="#16181d" text-anchor="middle" font-weight="700">결과 보관</text>
-<text x="506.0" y="423.5" font-size="12" fill="#565b66" text-anchor="middle">사람마다 따로</text>
+<text x="506.0" y="405.5" font-size="14.5" fill="#16181d" text-anchor="middle" font-weight="700">결과 저장</text>
+<text x="506.0" y="423.5" font-size="12" fill="#565b66" text-anchor="middle">사용자별로 분리</text>
 <rect x="392" y="450" width="228" height="45" rx="8" fill="#fdf0c8" stroke="#a8641a" stroke-width="1.6"/>
 <text x="506.0" y="469.5" font-size="14.5" fill="#16181d" text-anchor="middle" font-weight="700">공시 받기</text>
-<text x="506.0" y="487.5" font-size="12" fill="#565b66" text-anchor="middle">거절하지 않고 차례로</text>
+<text x="506.0" y="487.5" font-size="12" fill="#565b66" text-anchor="middle">요청 순서대로 처리</text>
 <rect x="392" y="514" width="228" height="45" rx="8" fill="#dcf8e6" stroke="#22834a" stroke-width="1.6"/>
 <text x="506.0" y="533.5" font-size="14.5" fill="#16181d" text-anchor="middle" font-weight="700">사용 기록</text>
-<text x="506.0" y="551.5" font-size="12" fill="#565b66" text-anchor="middle">횟수와 오류만, 초안은 남기지 않음</text>
+<text x="506.0" y="551.5" font-size="12" fill="#565b66" text-anchor="middle">횟수와 오류만 기록, 초안은 제외</text>
 <rect x="670" y="292" width="164" height="98" rx="12" fill="#f7f9ff" stroke="#2f62d0" stroke-width="1.6" stroke-dasharray="6 5"/>
 <text x="682" y="312" font-size="13" fill="#2f62d0" text-anchor="start" font-weight="700">그래픽카드</text>
 <rect x="680" y="322" width="144" height="58" rx="8" fill="#dbe7fd" stroke="#2f62d0" stroke-width="1.6"/>
 <text x="752.0" y="348.0" font-size="14.5" fill="#16181d" text-anchor="middle" font-weight="700">Qwen과 순위 모델</text>
-<text x="752.0" y="366.0" font-size="12" fill="#565b66" text-anchor="middle">지금 그대로</text>
+<text x="752.0" y="366.0" font-size="12" fill="#565b66" text-anchor="middle">현재 그대로 유지</text>
 <rect x="680" y="448" width="144" height="50" rx="8" fill="#dbe7fd" stroke="#2f62d0" stroke-width="1.6"/>
 <text x="752.0" y="470.0" font-size="14.5" fill="#16181d" text-anchor="middle" font-weight="700">공시 저장소</text>
-<text x="752.0" y="488.0" font-size="12" fill="#565b66" text-anchor="middle">지금 그대로</text>
+<text x="752.0" y="488.0" font-size="12" fill="#565b66" text-anchor="middle">현재 그대로 유지</text>
 <rect x="882" y="316" width="108" height="70" rx="8" fill="#f0f0ec" stroke="#77776f" stroke-width="1.6" stroke-dasharray="5 4"/>
 <text x="936.0" y="340.0" font-size="14.5" fill="#16181d" text-anchor="middle" font-weight="700">GPU 서버</text>
-<text x="936.0" y="358.0" font-size="12" fill="#565b66" text-anchor="middle">나중에 느려지면</text>
-<text x="936.0" y="374.0" font-size="12" fill="#565b66" text-anchor="middle">빌림</text>
+<text x="936.0" y="358.0" font-size="12" fill="#565b66" text-anchor="middle">필요할 때</text>
+<text x="936.0" y="374.0" font-size="12" fill="#565b66" text-anchor="middle">임대</text>
 <rect x="178" y="448" width="148" height="50" rx="8" fill="#f0f0ec" stroke="#77776f" stroke-width="1.6"/>
 <text x="252.0" y="470.0" font-size="14.5" fill="#16181d" text-anchor="middle" font-weight="700">DART</text>
 <text x="252.0" y="488.0" font-size="12" fill="#565b66" text-anchor="middle">공시 원문과 재무 수치</text>
@@ -74,15 +74,15 @@
 <path d="M824 351H880" fill="none" stroke="#77776f" stroke-width="2" marker-end="url(#gray)" stroke-dasharray="5 4"/>
 <rect x="10" y="222" width="316" height="172" rx="10" fill="#fafafa" stroke="#dcdce0" stroke-width="1.3"/>
 <rect x="26" y="238" width="26" height="15" rx="4" fill="#dbe7fd" stroke="#2f62d0" stroke-width="1.3"/>
-<text x="66" y="250" font-size="12" fill="#565b66" text-anchor="start">지금 그대로</text>
+<text x="66" y="250" font-size="12" fill="#565b66" text-anchor="start">현재 그대로 유지</text>
 <rect x="26" y="262" width="26" height="15" rx="4" fill="#fdf0c8" stroke="#a8641a" stroke-width="1.3"/>
-<text x="66" y="274" font-size="12" fill="#565b66" text-anchor="start">고칠 것</text>
+<text x="66" y="274" font-size="12" fill="#565b66" text-anchor="start">수정할 부분</text>
 <rect x="26" y="286" width="26" height="15" rx="4" fill="#dcf8e6" stroke="#22834a" stroke-width="1.3"/>
-<text x="66" y="298" font-size="12" fill="#565b66" text-anchor="start">새로 더할 것</text>
+<text x="66" y="298" font-size="12" fill="#565b66" text-anchor="start">새로 추가할 부분</text>
 <rect x="26" y="310" width="26" height="15" rx="4" fill="#f0f0ec" stroke="#77776f" stroke-width="1.3"/>
-<text x="66" y="322" font-size="12" fill="#565b66" text-anchor="start">바깥 서비스, 나중 일</text>
+<text x="66" y="322" font-size="12" fill="#565b66" text-anchor="start">외부 서비스, 이후 단계</text>
 <path d="M26 345H52" fill="none" stroke="#27378c" stroke-width="2" marker-end="url(#navy)"/>
 <text x="66" y="349" font-size="12" fill="#565b66" text-anchor="start">사용자의 초안과 결과</text>
 <path d="M26 371H52" fill="none" stroke="#3b7f5e" stroke-width="2" marker-end="url(#green)"/>
-<text x="66" y="375" font-size="12" fill="#565b66" text-anchor="start">Tracer가 주고받는 것</text>
+<text x="66" y="375" font-size="12" fill="#565b66" text-anchor="start">Tracer가 주고받는 데이터</text>
 </svg>
