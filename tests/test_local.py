@@ -5,12 +5,13 @@ import threading
 from dataclasses import replace
 
 import pytest
+from pydantic import ValidationError
 
 from tests.test_facts import MPLUS, repo  # noqa: F401
 from tests.test_verify import chunk, searcher  # noqa: F401
 from tracer.facts.calc import Calculator
 from tracer.llm.client import LLMClient, LLMError, Reply
-from tracer.llm.schemas import Claim, ClaimList, Finding, NumberPair, Second
+from tracer.llm.schemas import Claim, ClaimList, Finding, LocalClaims, NumberPair, Second
 from tracer.pipeline.hints import kind_hints
 from tracer.pipeline.local import LocalJudge, copied, in_digits, lines_with
 from tracer.pipeline.settle import (
@@ -26,7 +27,7 @@ from tracer.pipeline.settle import (
     stayed,
 )
 from tracer.pipeline.verdict import NO_EVIDENCE, OPINION, OPPOSITE, UNKNOWN
-from tracer.pipeline.verify import Verifier, show_chunk, tidy
+from tracer.pipeline.verify import Verifier, distinct, show_chunk, tidy
 from tracer.retrieval.search import Searcher, basis_of, caption_of
 from tracer.retrieval.tables import Row
 from tracer.retrieval.terms import widen
@@ -315,7 +316,7 @@ def test_sentence_called_an_opinion_is_looked_at_again(repo, searcher):  # noqa:
             self.kind = kind
 
         def complete(self, system, user, name, schema, sample=0, think=False):
-            if name == "ClaimList":
+            if name == "LocalClaims":
                 [asked] = claims(text, kind="의견").claims
                 return Reply(json.dumps({"claims": [asked.model_dump()]}))
             if name == "Opinion":
@@ -361,10 +362,44 @@ def test_nothing_usable_is_an_error():
         judged(Votes(None, None, None))
 
 
+def test_claim_written_over_and_over_is_checked_once(repo, searcher):  # noqa: F811
+    """한 문장을 여덟 번 적어 주어, 같은 것을 스물네 번 묻고 여덟 번 길게 생각한 일이 있다."""
+    text = "회사는 자기주식을 소각했다."
+    asked = []
+
+    class Backend(Votes):
+        def complete(self, system, user, name, schema, sample=0, think=False):
+            if name == "LocalClaims":
+                [one] = claims(text, kind="사실").claims
+                return Reply(json.dumps({"claims": [one.model_dump()] * 3 + [one.model_dump() | {"quote": text[:-1]}]}))
+            asked.append(name)
+            return super().complete(system, user, name, schema, sample, think)
+
+    verifier = Verifier(Calculator(repo, MPLUS, "20261225"), searcher, LLMClient(Backend(*["모른다"] * 3)))
+    [result] = verifier.run(text)
+    assert [(c.quote, c.verdict) for c in result.claims] == [(text, NO_EVIDENCE)]
+    assert asked.count("Finding") == 3
+
+
+def test_two_numbers_in_one_quote_are_two_claims():
+    text = "매출은 300억 원으로 10% 늘었다."
+    money = claims(text, item="매출액", metric="금액", value="300억 원").claims
+    rate = claims(text, item="매출액", metric="증가율", value="10%").claims
+    assert distinct([*money, *rate, *money]) == [*money, *rate]
+
+
+def test_local_model_cannot_fill_in_an_item_for_a_fact():
+    """사실에 매출액, 영업이익을 차례로 붙여 가며 같은 주장을 되풀이하던 것을 답의 모양에서 막는다."""
+    fact = claims("회사는 자기주식을 소각했다.", kind="사실").claims[0].model_dump()
+    assert LocalClaims.model_validate({"claims": [fact]})
+    with pytest.raises(ValidationError):
+        LocalClaims.model_validate({"claims": [fact | {"item": "매출액"}]})
+
+
 def test_sentence_that_cannot_be_split_is_checked_whole(repo, searcher):  # noqa: F811
     class Backend(Votes):
         def complete(self, system, user, name, schema, sample=0, think=False):
-            if name == "ClaimList":
+            if name == "LocalClaims":
                 return Reply("{}")
             return super().complete(system, user, name, schema, sample, think)
 
@@ -410,7 +445,7 @@ def test_praise_is_asked_about_even_when_called_a_fact(repo, searcher):  # noqa:
 
     class Backend(Votes):
         def complete(self, system, user, name, schema, sample=0, think=False):
-            if name == "ClaimList":
+            if name == "LocalClaims":
                 return Reply(claims(text, kind="사실").model_dump_json())
             if name == "Opinion":
                 return Reply(json.dumps({"why": "", "kind": "의견"}))
@@ -459,7 +494,7 @@ def test_loved_products_are_opinions(repo, searcher, text, verdict):  # noqa: F8
     class Backend(Votes):
         def complete(self, system, user, name, schema, sample=0, think=False):
             assert name != "Opinion"
-            if name == "ClaimList":
+            if name == "LocalClaims":
                 return Reply(claims(text, kind="사실").model_dump_json())
             return super().complete(system, user, name, schema, sample, think)
 
@@ -490,7 +525,7 @@ def test_buying_what_the_filings_never_mention(repo, searcher):  # noqa: F811
     """다른 회사를 인수한 일을 대고 틀렸다고 하지 않는다."""
     class Backend(Votes):
         def complete(self, system, user, name, schema, sample=0, think=False):
-            if name == "ClaimList":
+            if name == "LocalClaims":
                 return Reply(claims(text).model_dump_json())
             return super().complete(system, user, name, schema, sample, think)
 

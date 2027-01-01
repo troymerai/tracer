@@ -40,6 +40,21 @@ def test_unknown_model_waits_for_a_few_sentences():
     assert Pace().before(GPT, False, 20) == ""
 
 
+@pytest.mark.parametrize("total, said", [
+    (1, "10~30초"), (5, "10~40초"), (7, "20~40초"), (10, "20~50초"), (14, "30~50초"),
+])
+def test_short_draft_gets_a_range(total, said):
+    """한 문장이 길게 생각하느냐에 따라 두세 배 달라지는데 모두 "20초쯤"이라고 하던 일이 있다."""
+    assert Pace().before(QWEN, True, total) == f"{total}문장이면 보통 {said} 걸립니다."
+
+
+def test_short_draft_range_follows_this_pc():
+    pace = Pace()
+    for _ in range(3):
+        pace.learn(QWEN, [e * 2 for e in ENDS], 106)
+    assert pace.before(QWEN, True, 10) == "10문장이면 보통 40초~1분 30초 걸립니다."
+
+
 def test_learns_how_long_this_pc_takes():
     pace = Pace()
     assert pace.before(QWEN, True, 20) == "20문장이면 보통 50초쯤 걸립니다."

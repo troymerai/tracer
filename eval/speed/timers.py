@@ -20,7 +20,7 @@ PLACES = [
     ("tracer.llm.client", "LLMClient", "_call", None),  # 이름은 무엇을 묻는지로 정한다
 ]
 ASKS = {
-    "ClaimList": "주장 나누기", "Finding": "근거 읽기", "Second": "다시 보기", "Same": "같은 줄 보기",
+    "ClaimList": "주장 나누기", "LocalClaims": "주장 나누기", "Finding": "근거 읽기", "Second": "다시 보기", "Same": "같은 줄 보기",
     "Opinion": "의견인지 묻기", "Question": "질문 정리", "Written": "답 쓰기", "Fits": "답이 맞는지 보기",
 }
 

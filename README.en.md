@@ -44,7 +44,7 @@ A plan for sharing it with more people is in the [deployment plan](docs/deploy.m
 - An AI (Claude) wrote the questions and answers from the filings. No person reviewed them one by one.
 - The sentences on 10 new companies were scored for the first time after the improvements were finished. The other sets include some items that were looked at during development.
 - All results are for the local model. OpenAI gpt-6-luna scored 93% on the same 202 sentences. The OpenAI score and the question scores come from a version before the latest improvements.
-- Sentences now appear as soon as they are checked, which cut the wait for the first result from 63.7 s to 0.2 s. Even a short draft can take about 50 s if one sentence needs a long review.
+- Sentences now appear as soon as they are checked, which cut the wait for the first result from 63.7 s to 0.2 s. Drafts of 10 sentences or fewer usually take 10–45 s, and take longer when a sentence needs a long review.
 
 Times are medians on a PC with an RTX 5080 16 GB. Full results are in the [evaluation log](eval/results/README.md) and the [speed log](docs/speed.md) (both Korean).
 

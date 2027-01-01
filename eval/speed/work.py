@@ -14,6 +14,12 @@ QUESTIONS = Path(__file__).with_name("questions.json")  # 품질 채점의 연�
 FETCHED = ["005180", "004310", "013580"]  # 새로 받아 볼 회사
 
 
+# 시연 영상에 쓴 초안. 앞의 네 문장은 코드가 끝내고, 모델은 뒤의 두세 문장만 본다
+SEVEN = """빙그레 3분기 실적 점검
+빙그레의 2026년 3분기 연결 매출액은 4,563억 원이다. 같은 기간 영업이익률은 16.3%를 기록했다. 3분기 누적 매출액은 전년 같은 기간보다 감소했다.
+2025년 연간 영업이익은 884억 원이었다. 회사는 미국과 중국, 베트남에 해외 법인을 두고 있다. 아이스크림 브랜드의 소비자 만족도는 국내 1위다. 내년에는 해외 매출이 실적을 이끌 것으로 본다."""
+
+
 @dataclass(frozen=True)
 class Draft:
     name: str
@@ -31,13 +37,27 @@ class Question:
 
 def drafts() -> list[Draft]:
     """빙그레 10문장(전에 24초로 잰 것)과 회사 세 곳의 20문장."""
+    found = _twenty()
+    return [_part(next(d for d in found if d.stock_code == "005180"), 0, 10), *found]
+
+
+def short() -> list[Draft]:
+    """7문장과, 20문장을 다섯씩 자른 것. 짧은 초안은 문장 하나가 끝나는 때를 정해 긴 초안과 따로 잰다."""
+    found = _twenty()
+    return [Draft("7문장 005180", "005180", found[0].as_of, SEVEN), *(_part(d, n, 5) for d in found for n in (0, 5))]
+
+
+def _part(draft: Draft, start: int, count: int) -> Draft:
+    lines = draft.text.split("\n")[start : start + count]
+    return Draft(f"{count}문장 {draft.stock_code}", draft.stock_code, draft.as_of, "\n".join(lines))
+
+
+def _twenty() -> list[Draft]:
     rows = json.loads((LABELS / "tune60.json").read_text(encoding="utf-8"))
     by: dict[tuple[str, str], list[str]] = {}
     for row in rows:
         by.setdefault((row["stock_code"], row["as_of"]), []).append(row["sentence"])
-    found = [Draft(f"20문장 {code}", code, day, "\n".join(lines)) for (code, day), lines in by.items()]
-    ten = next(d for d in found if d.stock_code == "005180")
-    return [Draft("10문장 005180", ten.stock_code, ten.as_of, "\n".join(ten.text.split("\n")[:10])), *found]
+    return [Draft(f"20문장 {code}", code, day, "\n".join(lines)) for (code, day), lines in by.items()]
 
 
 def questions() -> list[tuple[Path, list[Question]]]:

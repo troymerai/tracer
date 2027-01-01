@@ -29,7 +29,7 @@ from tracer.facts.compare import (
     signed,
 )
 from tracer.llm.client import LLMClient, LLMError, LLMUnavailable
-from tracer.llm.schemas import Claim, ClaimList, Judged, Judgement
+from tracer.llm.schemas import Claim, ClaimList, Judged, Judgement, LocalClaims
 from tracer.pipeline.amounts import is_filed, mend, money_in, neat
 from tracer.pipeline.brief import read_brief
 from tracer.pipeline.explain import explain
@@ -290,13 +290,14 @@ class Verifier:
         names = self._names(text)
         try:
             answer = self.llm.ask(
-                CLAIM_PROMPT, user, ClaimList, lambda a: check_claims(tidy(a, text, names), text, context)
+                CLAIM_PROMPT, user, LocalClaims if self.llm.backend.local else ClaimList,
+                lambda a: check_claims(tidy(a, text, names), text, context),
             )
         except LLMError:
             if not self.llm.backend.local:
                 raise
             return [_whole(text)]  # 나누지 못하면 문장 전체를 주장 하나로 본다
-        claims = tidy(answer, text, names).claims
+        claims = distinct(tidy(answer, text, names).claims)
         # "19.55%를 가진 자회사가 순이익을 냈다"를 나누면서 순이익이 19.55%라고 하기도 한다
         crossed = any(c.kind == "재무수치" and re.search(r"\d", c.value or "")
                       and _squeeze(c.value) not in _squeeze(c.quote) for c in claims)
@@ -674,6 +675,16 @@ def tidy(answer: ClaimList, text: str, names: tuple[str, ...] = ()) -> ClaimList
             kind = "사실"
         claims.append(claim.model_copy(update={"value": value, "kind": kind}))
     return ClaimList(claims=claims)
+
+
+def distinct(claims: list[Claim]) -> list[Claim]:
+    """되풀이해 적은 주장을 하나로 줄인다. 똑같은 것을 물을 주장이라 여러 번 대조해도 얻는 것이 없다."""
+    found = {}
+    for claim in claims:
+        # 사실과 의견은 quote만 보고 대조한다. 숫자는 한 문장에 둘이 있으면 quote가 같아도 다른 주장이다
+        same = claim.quote if claim.kind != "재무수치" else claim.model_dump_json()
+        found.setdefault((claim.kind, _squeeze(same).rstrip(",.")), claim)
+    return list(found.values())
 
 
 def _original(quote: str, text: str) -> str:

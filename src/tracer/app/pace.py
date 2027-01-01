@@ -12,6 +12,10 @@ QUICK = 1  # 이 초 안에 끝난 문장은 모델이 읽지 않은 것으로 �
 # 마지막 두 문장은 길게 생각하느라 오래 끌 수 있어 초를 세지 않는다. 열에 아홉은 25초 안에 끝났다
 LAST, LAST_SECONDS = 2, 30
 LEAST = 20  # 세 문장이 넘게 남았으면 이보다 일찍 끝나지 않는다
+# 이보다 짧은 초안은 길게 생각하는 문장이 하나라도 있느냐에 따라 걸리는 시간이 두세 배 달라진다.
+# 한 숫자로 말하면 어느 한쪽은 틀리므로, 없을 때와 하나 있을 때의 시간을 함께 말한다
+FEW = 15
+FEW_START, FEW_EACH, THINKING = 2, 3, 25
 
 
 class Pace:
@@ -31,7 +35,12 @@ class Pace:
     def before(self, model: str, local: bool, total: int) -> str:
         """대조를 누르기 전에 보여 줄 말."""
         usual = self.usual(model, local)
-        return f"{total}문장이면 보통 {spoken(usual * max(LEAST, START + EACH * READ * total))}쯤 걸립니다." if usual else ""
+        if not usual:
+            return ""
+        if total < FEW:
+            soonest = FEW_START + FEW_EACH * READ * total
+            return f"{total}문장이면 보통 {between(usual * soonest, usual * (soonest + THINKING))} 걸립니다."
+        return f"{total}문장이면 보통 {spoken(usual * (START + EACH * READ * total))}쯤 걸립니다."
 
 
 def left(total: int, ends: list[float], now: float, usual: float | None) -> str:
@@ -51,6 +60,12 @@ def left(total: int, ends: list[float], now: float, usual: float | None) -> str:
     # 예상보다 늦어져도 남은 문장만큼은 더 걸린다고 본다. 남은 시간이 0이 된 채 기다리는 일이 없다
     rest = max(LEAST, EACH * to_read, START + EACH * (to_read + done) - now / usual)
     return f"약 {spoken(usual * rest)} 남음"
+
+
+def between(soonest: float, latest: float) -> str:
+    """"10~30초", "50초~1분 10초"."""
+    a, b = spoken(soonest), spoken(latest)
+    return f"{a.removesuffix('초')}~{b}" if "분" not in a + b else f"{a}~{b}"
 
 
 def spoken(seconds: float) -> str:

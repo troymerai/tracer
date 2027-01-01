@@ -40,7 +40,7 @@ def main() -> None:
     run_.add_argument("name")
     run_.add_argument("--code", default="", help="커밋이나 src 폴더. 없으면 지금 폴더의 코드")
     run_.add_argument("--times", type=int, default=5)
-    run_.add_argument("--only", choices=["draft", "chat"], help="한쪽만 잰다")
+    run_.add_argument("--only", choices=["draft", "short", "chat"], help="그것만 잰다. short는 5문장과 7문장 초안")
     run_.add_argument("--model", default=MODEL)
     run_.add_argument("--wait", type=float, default=5, help="회사를 고르고 단추를 누를 때까지의 초")
     fetch_ = commands.add_parser("fetch")
@@ -93,13 +93,14 @@ def measure(args) -> None:
     drafts, chats = [], []
     with code_folder(args.code) as source:
         if args.only != "chat":
-            for draft in work.drafts():  # 회사마다 서버를 새로 띄워 처음 여는 시간을 함께 잰다
+            # 초안마다 서버를 새로 띄워 처음 여는 시간을 함께 잰다
+            for draft in work.short() if args.only == "short" else work.drafts():
                 with server(source, DATA_DIR) as tracer:
                     tracer.choose(draft.stock_code, args.wait)
                     for time_ in range(args.times + 1):
                         drafts.append({**tracer.check(draft, args.model), "cold": time_ == 0})
                         print(draft.name, f"{drafts[-1]['first']:.1f}초, {drafts[-1]['done']:.1f}초", flush=True)
-        if args.only != "draft":
+        if args.only not in ("draft", "short"):
             for folder, asked in work.questions():
                 with server(source, folder) as tracer:
                     seen = set()

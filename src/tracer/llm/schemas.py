@@ -29,6 +29,28 @@ class ClaimList(Strict):
     claims: list[Claim]
 
 
+class Figure(Claim):
+    kind: Literal["재무수치"]
+
+
+class Told(Claim):
+    """사실과 의견. 지시문에 적은 대로 나머지 칸은 비워 둔다."""
+
+    kind: Literal["사실", "의견"]
+    item: None
+    metric: None
+    value: None
+    compared_with: None
+    period: None
+    basis: None
+
+
+class LocalClaims(ClaimList):
+    """작은 모델은 사실에도 item을 채우려 하고, 목록의 항목을 하나씩 넣어 가며 같은 주장을 되풀이해 적는다."""
+
+    claims: list[Figure | Told]
+
+
 class Judgement(Strict):
     label: Literal["지지", "모순", "불충분"]
     evidence: list[str]  # E1, E2

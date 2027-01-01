@@ -12,7 +12,7 @@ from tracer.drafts.extract import DraftError, extract_text
 from tracer.drafts.sentences import split_sentences
 from tracer.facts.calc import Calculator
 from tracer.llm.client import LLMClient, LLMError, Reply, Usage
-from tracer.llm.schemas import Claim, ClaimList, Judgement
+from tracer.llm.schemas import Claim, ClaimList, Judgement, LocalClaims
 from tracer.pipeline.verdict import (
     AGREES,
     DIFFERENT,
@@ -272,7 +272,7 @@ def test_cost():
 
 
 def test_schema_fits_strict_mode():
-    for answer_type in (ClaimList, Judgement):
+    for answer_type in (ClaimList, LocalClaims, Judgement):
         schema = answer_type.model_json_schema()
         for part in (schema, *schema.get("$defs", {}).values()):
             assert part["additionalProperties"] is False
@@ -375,7 +375,7 @@ class LocalBackend(FakeBackend):
 def test_local_model_gets_its_own_questions(repo, searcher):  # noqa: F811
     text = "회사는 2026년 1월 자기주식 100,000주를 소각했다."
     backend = LocalBackend(
-        ("ClaimList", claims(claim(text))),
+        ("LocalClaims", claims(claim(text))),
         ("Finding", {
             "lines": ["자기주식 116,872주를 이익소각하였습니다"], "evidence": ["E1"], "compare": "",
             "answer": "맞다", "reason": "이유",
@@ -384,7 +384,7 @@ def test_local_model_gets_its_own_questions(repo, searcher):  # noqa: F811
     )
     [result] = Verifier(Calculator(repo, MPLUS, "20261225"), searcher, LLMClient(backend)).run(text)
     assert result.claims[0].verdict == OPPOSITE
-    assert sorted(backend.asked) == [("ClaimList", 0), *(("Finding", n) for n in (1, 2, 3))]
+    assert sorted(backend.asked) == [*(("Finding", n) for n in (1, 2, 3)), ("LocalClaims", 0)]
 
 
 def test_sentences_that_cannot_be_checked(verify):

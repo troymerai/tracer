@@ -19,7 +19,7 @@ MAX_OUTPUT_TOKENS = 4000
 # 작은 모델은 같은 말을 끝없이 되풀이하기도 한다. 그때 1분씩 기다리지 않게 일찍 끊고 다시 묻는다.
 # 지금까지 받은 쓸 수 있는 답 37,630개 가운데 가장 긴 것이 1,099토큰, 주장을 나눈 답은 766토큰이다.
 LOCAL_TOKENS = 1500
-LOCAL_SHORTER = {"ClaimList": 1000}
+LOCAL_SHORTER = {"LocalClaims": 1000}
 SAMPLE_TEMPERATURE = 0.3  # 같은 것을 여러 번 물을 때만 쓴다
 THINK_TOKENS = 1500  # 로컬 모델이 답하기 전에 생각하는 길이
 MAX_LATE = 5  # 이만큼 이어서 늦으면 서버가 멈춘 것으로 보고 그만 부른다
