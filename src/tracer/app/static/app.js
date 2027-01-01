@@ -1335,11 +1335,11 @@ function draw() {
   markNow();
 }
 function drawModel() {
-  const local = info.models.find(m => m.name === $('model').value)?.local;
+  const { local, to, price } = info.models.find(m => m.name === $('model').value) ?? {};
   $('hint').textContent = [times[$('model').value], local
     ? '이 PC에 설치한 모델을 씁니다. 초안은 PC 밖으로 나가지 않습니다.'
-    : '시작하면 초안 문장과 관련 공시 일부가 OpenAI로 전송됩니다. 비용은 10문장에 약 $0.003입니다.'].filter(Boolean).join(' ');
-  $('chat-hint').textContent = local ? '질문이 PC 밖으로 나가지 않습니다' : '질문이 OpenAI로 전송됩니다';
+    : `시작하면 초안 문장과 관련 공시 일부가 ${to}로 전송됩니다. 비용은 10문장에 ${price}입니다.`].filter(Boolean).join(' ');
+  $('chat-hint').textContent = local ? '질문이 PC 밖으로 나가지 않습니다' : `질문이 ${to}로 전송됩니다`;
 }
 function go(name) {
   tab = name;

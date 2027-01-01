@@ -64,7 +64,8 @@ class Backend(Protocol):
 
 class OpenAIBackend:
     def __init__(
-        self, api_key: str, model: str, base_url: str, options: dict, local: bool = False
+        self, api_key: str, model: str, base_url: str, options: dict, local: bool = False,
+        key_name: str = "OPENAI_API_KEY",
     ):
         import openai
 
@@ -83,6 +84,7 @@ class OpenAIBackend:
         self.model = model
         self.local = local
         self._options = options
+        self._key_name = key_name  # 키가 틀렸을 때 .env의 어느 줄을 볼지 알려 준다
 
     def check(self) -> None:
         """서버가 켜져 있고 그 모델을 올려 두었는지 본다. 초안은 보내지 않는다."""
@@ -133,9 +135,11 @@ class OpenAIBackend:
             # 원래 문구에는 키 일부가 들어 있을 수 있어 종류만 남긴다.
             why = f"({type(error).__name__})"
             if isinstance(error, api.AuthenticationError) and not self.local:
-                why = "(OpenAI 키가 맞지 않습니다. .env의 OPENAI_API_KEY를 확인해 주세요)"
+                why = f"(키가 맞지 않습니다. .env의 {self._key_name}를 확인해 주세요)"
             elif error.code == "insufficient_quota":
                 why = "(OpenAI 잔액이나 한도가 모자랍니다)"
+            elif getattr(error, "status_code", None) == 402:
+                why = "(게이트웨이 크레딧이 모자랍니다)"
             raise LLMUnavailable(f"모델에 연결할 수 없음 {why}") from None
         usage = response.usage
         return Reply(

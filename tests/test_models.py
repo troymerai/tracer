@@ -12,12 +12,12 @@ import pytest
 from tracer.config import ConfigError
 from tracer.llm import models
 from tracer.llm.client import MAX_LATE, SAMPLE_TEMPERATURE, THINK_TOKENS, LLMClient, LLMTimeout, LLMUnavailable, Reply
-from tracer.llm.models import CHOICES, choose, connect
+from tracer.llm.models import CHOICES, GATEWAY, choose, connect, offered
 from tracer.llm.schemas import Judgement
 
 SETTINGS = (
     "LLM_MODEL", "OPENAI_API_KEY", "OPENAI_BASE_URL", "LLM_EFFORT",
-    "LOCAL_LLM_URL", "LOCAL_LLM_MODEL",
+    "LOCAL_LLM_URL", "LOCAL_LLM_MODEL", "NOVA_API_KEY", "NOVA_BASE_URL",
 )
 ANSWER = {"label": "불충분", "evidence": [], "reason": "이유"}
 
@@ -154,6 +154,43 @@ def test_wrong_openai_key_is_named_without_showing_it(settings, monkeypatch):
     with pytest.raises(LLMUnavailable, match="OPENAI_API_KEY를 확인") as found:
         backend.complete("", "", "a", {})
     assert "sk-secret" not in str(found.value)
+
+
+def test_gateway_is_offered_only_with_its_key(settings):
+    assert [c.name for c in offered()] == ["gpt-6-luna", "qwen3.5-9b"]
+    settings["NOVA_API_KEY"] = "nova-secret"
+    assert offered()[-1].name == GATEWAY
+    assert "마인드로직 게이트웨이" in CHOICES[GATEWAY].notice
+
+
+def test_gateway_has_its_own_address_and_key(settings):
+    settings["OPENAI_API_KEY"] = "sk-secret"
+    settings["NOVA_BASE_URL"] = "https://gateway.example/v1"
+    with pytest.raises(ConfigError, match="NOVA_API_KEY"):  # OpenAI 키를 대신 보내지 않는다
+        connect(CHOICES[GATEWAY])
+    settings["NOVA_API_KEY"] = "nova-secret"
+    backend = connect(CHOICES[GATEWAY])
+    assert (str(backend._client.base_url), backend.model) == ("https://gateway.example/v1/", "gpt-6-luna")
+    assert backend._client.api_key == "nova-secret" and not backend.local
+    settings["NOVA_BASE_URL"] = "http://gateway.example/v1"
+    with pytest.raises(ConfigError, match="https"):
+        connect(CHOICES[GATEWAY])
+
+
+def test_wrong_gateway_key_and_empty_credit_are_named(settings, monkeypatch):
+    settings |= {"NOVA_API_KEY": "nova-secret", "NOVA_BASE_URL": "https://gateway.example/v1"}
+    backend = connect(CHOICES[GATEWAY])
+    for kind, status, said in (
+        (openai.AuthenticationError, 401, "NOVA_API_KEY를 확인"), (openai.APIStatusError, 402, "크레딧이 모자랍니다"),
+    ):
+        def refuse(kind=kind, status=status, **asked):
+            answer = httpx.Response(status, request=httpx.Request("POST", "https://gateway.example/v1/"))
+            raise kind("nova-secret", response=answer, body=None)
+
+        monkeypatch.setattr(backend._client.chat.completions, "create", refuse)
+        with pytest.raises(LLMUnavailable, match=said) as found:
+            backend.complete("", "", "a", {})
+        assert "nova-secret" not in str(found.value)
 
 
 def test_saved_answers_are_separate_for_each_model(tmp_path):

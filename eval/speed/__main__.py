@@ -140,12 +140,12 @@ def code_folder(commit: str):
 
 
 @contextmanager
-def server(source: Path, data_dir: Path, more: dict[str, str] | None = None):
+def server(source: Path, data_dir: Path, more: dict[str, str] | None = None, port: int = PORT):
     env = {**os.environ, "PYTHONPATH": str(source), "PYTHONUTF8": "1", **(more or {})}
     # 풀어 둔 예전 코드는 .env를 제 옆에서 찾는다. 주소와 모델 이름은 기본값을 쓰므로 없어도 된다
     script = Path(__file__).with_name("serve.py")
-    process = subprocess.Popen([sys.executable, str(script), str(data_dir), str(PORT)], env=env, cwd=source)
-    tracer = client.Tracer(PORT)
+    process = subprocess.Popen([sys.executable, str(script), str(data_dir), str(port)], env=env, cwd=source)
+    tracer = client.Tracer(port)
     try:
         until = time.monotonic() + 60
         while not tracer.ready():

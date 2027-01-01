@@ -39,7 +39,7 @@ from tracer.drafts.sentences import is_heading, shared_kiwi, split_sentences
 from tracer.facts.calc import Calculator
 from tracer.facts.more import TableCalculator
 from tracer.llm.client import LLMClient, LLMError, LLMUnavailable
-from tracer.llm.models import CHOICES, choose, connect
+from tracer.llm.models import choose, connect, offered
 from tracer.pipeline.charts import check_chart
 from tracer.pipeline.fetch import explain
 from tracer.pipeline.tables import TableChecker
@@ -252,7 +252,8 @@ def create_app(
             ],
             "fetch": fetcher.current.view() if fetcher.current else None,
             "models": [
-                {"name": c.name, "label": c.label, "local": c.local} for c in CHOICES.values()
+                {"name": c.name, "label": c.label, "local": c.local, "to": c.goes_to, "price": c.price}
+                for c in offered()
             ],
             "model": choose().name,
             "today": f"{date.today():%Y-%m-%d}",
@@ -280,7 +281,7 @@ def create_app(
         return {
             "company": company_view(found.company, ready) if found.company else None,
             "maybe": [company_view(c, ready) for c in found.maybe],
-            "times": {c.name: pace.before(c.name, c.local, count) for c in CHOICES.values()} if count else {},
+            "times": {c.name: pace.before(c.name, c.local, count) for c in offered()} if count else {},
         }
 
     @app.post("/api/companies/{code}/open")

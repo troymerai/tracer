@@ -45,6 +45,14 @@ class Tracer:
     def take(self) -> dict:
         return self._ask("/speed/take")
 
+    def verdicts(self) -> list[dict]:
+        """마지막으로 가져간 뒤에 대조한 문장마다의 판정."""
+        return self._ask("/speed/verdicts")
+
+    def times(self, text: str) -> dict:
+        """대조를 누르기 전에 화면이 보여 주는 것. 글에서 찾은 회사와, 모델마다 걸릴 시간."""
+        return self._ask("/api/drafts/company", {"text": text})
+
     def choose(self, stock_code: str, wait: float) -> None:
         """화면에서 회사를 고르고 wait초 뒤에 단추를 누르는 것처럼 한다. 예전 코드에는 미리 읽는 길이 없다."""
         try:
