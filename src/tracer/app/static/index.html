@@ -17,6 +17,18 @@
   <label class="pick">모델 <select id="model"></select></label>
 </div>
 <main id="main">
+  <aside id="side" aria-label="이전 기록">
+    <div class="head"><b>이전 기록</b><button id="fold" aria-controls="list"></button></div>
+    <div id="list">
+      <button class="btn" id="fresh">+ 새로 시작</button>
+      <input type="search" id="find" aria-label="이전 기록 찾기" placeholder="회사나 내용 검색" autocomplete="off" spellcheck="false">
+      <div id="records"></div>
+      <div id="keeping">
+        <button id="saving" role="switch"></button><button id="wipe">모두 지우기</button>
+        <p id="saving-note"></p>
+      </div>
+    </div>
+  </aside>
   <div class="pane" id="left">
     <section id="p-draft" class="pane" role="tabpanel" aria-labelledby="t-draft">
       <div class="scr" id="s-start"><div class="paper" id="start">
@@ -79,6 +91,10 @@
     <div class="scr" id="view" tabindex="0" aria-label="공시 원문"><article class="paper" id="file"></article></div>
   </div>
 </main>
+<dialog id="sure" aria-labelledby="sure-title">
+  <b id="sure-title"></b><p id="sure-text"></p>
+  <div class="row"><button class="go" id="sure-yes"></button><button class="btn" id="sure-no">취소</button></div>
+</dialog>
 <script src="/static/app.js"></script>
 </body>
 </html>

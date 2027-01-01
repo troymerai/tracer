@@ -15,8 +15,8 @@ button{cursor:pointer}
 .bar .pick{margin-left:auto}
 .pick{font-size:13px;color:var(--dim);font-weight:400}
 .pick select{min-height:32px;margin-left:4px;padding:0 6px;color:var(--ink);background:var(--bar);border:1px solid var(--line);border-radius:2px}
-main{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.12fr);min-height:0}
-main.one{grid-template-columns:minmax(0,1fr)}
+main{display:grid;grid-template-columns:auto minmax(0,1fr) minmax(0,1.12fr);min-height:0}
+main.one{grid-template-columns:auto minmax(0,1fr)}
 .pane{display:flex;flex-direction:column;min-height:0}
 .pane>.pane{flex:1}
 #right{border-left:1px solid var(--line)}
@@ -32,6 +32,44 @@ main.one{grid-template-columns:minmax(0,1fr)}
 .move{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .move a{color:inherit;padding:0 4px}
 .up{display:none}
+
+/* 이전 기록 */
+#side{width:248px;background:var(--bar);border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0;font-size:14px}
+#side .head{display:flex;align-items:center;justify-content:space-between;min-height:46px;padding:0 6px 0 14px}
+#side :is(#fold,#saving,#wipe,.more,.acts button){border:0;background:none;color:var(--dim);font-size:13px;min-height:30px;padding:0 6px;border-radius:3px}
+#side :is(#fold,#saving,#wipe,.more,.acts button):hover{color:var(--ink);background:light-dark(#cfcfca,#5a5a57)}
+#list{flex:1;display:flex;flex-direction:column;min-height:0}
+#fresh{margin:0 12px 8px;min-height:40px}
+#find,.rec input{min-height:36px;padding:0 10px;color:var(--ink);background:light-dark(#fff,#1f1f1e);border:1px solid var(--line);border-radius:3px}
+#find{margin:0 12px 6px}
+#records{flex:1;overflow:auto;padding:0 6px 10px}
+#records h2{font-size:12px;font-weight:400;color:var(--dim);margin:10px 8px 2px}
+#records>p{color:var(--dim);font-size:13px;margin:10px 8px}
+#records>.btn{display:block;margin:10px auto 0}
+.rec{position:relative;border-radius:4px}
+.rec:hover{background:var(--ui)}
+.rec.on{background:light-dark(#d9d9d4,#454543)}
+.rec .open{display:block;width:100%;border:0;background:none;text-align:left;padding:6px 8px 7px;line-height:1.45}
+.rec .open span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rec .open span+span{font-size:12.5px;color:var(--dim)}
+.rec.on .open span:first-child{font-weight:700}
+#side .rec .more{position:absolute;right:2px;top:8px;width:30px;padding:0;font-size:18px;opacity:0}
+.rec:is(:hover,:focus-within,.menu) .more{opacity:1!important}
+.rec:is(:hover,:focus-within,.menu) .open{padding-right:34px}
+.rec .acts{display:none;padding:0 2px 5px}
+.rec.menu .acts{display:flex}
+.rec input{width:100%}
+#keeping{border-top:1px solid var(--line);padding:6px 8px;display:flex;flex-wrap:wrap;justify-content:space-between}
+#keeping p{flex:1 0 100%;margin:0 6px 4px;font-size:12.5px;color:var(--dim)}
+#keeping p:empty{display:none}
+#side.folded{width:38px}
+#side.folded :is(b,#list){display:none}
+#side.folded .head{padding:6px 0;justify-content:center}
+#side.folded #fold{writing-mode:vertical-rl;padding:10px 4px;letter-spacing:1px}
+dialog{max-width:400px;border:1px solid var(--line);border-radius:6px;padding:20px 22px;background:var(--bar);color:var(--ink)}
+dialog::backdrop{background:#0006}
+dialog b{font-size:17px}
+dialog p{margin:6px 0 0}
 
 /* 초안 넣기 */
 #start{margin:auto}
@@ -170,6 +208,12 @@ form .go{border-radius:23px}
   html,body{height:auto}
   body{display:block}
   main,main.one{grid-template-columns:minmax(0,1fr)}
+  #side,#side.folded{width:auto;border-right:0;border-bottom:1px solid var(--line)}
+  #side.folded .head{padding:0 6px;justify-content:flex-start}
+  #side.folded #fold{writing-mode:horizontal-tb;letter-spacing:0;padding:0 10px}
+  #records{max-height:50vh}
+  #side .rec .more{opacity:1}
+  .rec .open{padding-right:34px}
   #right{border-left:0;border-top:1px solid var(--line)}
   #right .scr{flex:none;height:62vh}
   .up{display:inline-block}

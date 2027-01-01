@@ -1,11 +1,13 @@
 """브라우저 화면이 부르는 API. 이 PC에서만 접속할 수 있다.
 
-초안과 채팅은 디스크에 쓰지 않는다. 대조 결과는 메모리에만 두고 화면을 떠나면 지운다.
+질문과 대조 결과는 이 PC의 data/history.db에만 남긴다(store/history.py). 화면에서 저장을 끄면 디스크에 쓰지 않고,
+대조 결과도 메모리에만 두었다가 화면을 떠나면 지운다. 올린 파일은 어느 때도 남기지 않는다.
 """
 
 import sqlite3
 import threading
 import time
+import traceback
 import uuid
 from collections import OrderedDict
 from concurrent.futures import Future
@@ -13,9 +15,11 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
+from queue import SimpleQueue
+from typing import Literal
 from urllib.parse import unquote, urlsplit
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -42,6 +46,7 @@ from tracer.pipeline.tables import TableChecker
 from tracer.pipeline.verify import SentenceResult, Verifier
 from tracer.retrieval.rerank import OFF, connect_reranker
 from tracer.retrieval.search import Searcher, filings_at, load_chunks
+from tracer.store.history import ASK, History, HistoryError
 from tracer.store.repo import Repo
 
 STATIC = Path(__file__).with_name("static")
@@ -66,10 +71,26 @@ class DraftText(BaseModel):
 
 
 class ChatQuestion(BaseModel):
+    record: str = Field("", pattern=r"^([0-9a-f]{32})?$")  # 이 대화의 기록. 새 대화면 화면이 지어 보내고, 비우면 남기지 않는다
     company: str
     model: str
     question: str = Field(min_length=1, max_length=500)
     previous: Subject | None = None
+
+
+class Switch(BaseModel):
+    on: bool
+
+
+class Title(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+
+
+class Mark(BaseModel):
+    """초안의 문장을 사람이 어떻게 했는지. 되돌리면 둘 다 비운다."""
+
+    done: Literal["fix", "source", "edit", "del", "keep", "seen"] | None = None
+    edited: str | None = Field(None, max_length=20_000)
 
 
 class Stopped(Exception):
@@ -79,7 +100,7 @@ class Stopped(Exception):
 @dataclass
 class Job:
     total: int
-    step: str = "공시를 읽는 중입니다"
+    step: str = "앞에서 시작한 대조가 끝나기를 기다리는 중입니다"
     error: str = ""
     result: dict | None = None
     began: float = 0  # 문장을 대조하기 시작한 때
@@ -88,7 +109,11 @@ class Job:
     pieces: list[dict] = field(default_factory=list)  # 초안의 조각. 문장이 끝날 때마다 결과로 바뀐다
     finished: list[int] = field(default_factory=list)  # 끝난 차례대로, 몇 번째 조각인지
     showing: bool = False  # 보여 줄 만한 결과가 하나라도 나왔는지
+    saved: bool = False  # 이전 기록에 남기고 있는지
     stop: threading.Event = field(default_factory=threading.Event)
+
+    def running(self) -> bool:
+        return not (self.error or self.result or self.stop.is_set())
 
     def time_left(self) -> str:
         return left(self.total, [*self.ends], time.monotonic() - self.began if self.began else 0, self.usual)
@@ -171,7 +196,10 @@ def create_app(
 
     app = FastAPI(title="Tracer", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     library = Library(data_dir)
-    jobs: OrderedDict[str, Job] = OrderedDict()
+    history = History(data_dir / "history.db")
+    jobs: OrderedDict[str, Job] = OrderedDict()  # 기록으로 남기면 기록의 번호가 된다
+    line = Line()
+    answering: set[tuple[str, int]] = set()  # 답을 만들고 있는 질문. (기록, 몇 번째)
     fetcher = Fetcher(data_dir, library.repo, connect_dart, library.fetched)
     pace = Pace()
 
@@ -201,6 +229,10 @@ def create_app(
     @app.exception_handler(DartError)
     async def say_why_dart(request: Request, error: DartError):
         return JSONResponse({"detail": explain(error)}, 502)
+
+    @app.exception_handler(HistoryError)
+    async def say_why_history(request: Request, error: HistoryError):
+        return JSONResponse({"detail": str(error)}, 500)
 
     @app.exception_handler(Busy)
     async def say_busy(request: Request, error: Busy):
@@ -310,24 +342,31 @@ def create_app(
             )
         repo = library.repo()
         try:
-            if wanted.company not in library.companies(repo):
-                raise HTTPException(404, "받아 둔 공시가 없는 회사입니다.")
+            company = library.companies(repo).get(wanted.company)
         finally:
             repo.close()
+        if company is None:
+            raise HTTPException(404, "받아 둔 공시가 없는 회사입니다.")
         # 여기서 연결되지 않으면 초안은 아무 데도 보내지 않은 채 끝난다.
         backend = connect_model(choose(wanted.model))
         each = LOCAL_CALLS_PER_SENTENCE if backend.local else CALLS_PER_SENTENCE
         llm = LLMClient(backend, max_calls=max(1, sentences) * each)
         job_id, job = uuid.uuid4().hex, Job(total=max(1, sentences))
         job.usual = pace.usual(wanted.model, backend.local)
+        about = {"as_of": f"{wanted.as_of}"}
+        title = next((s.text for s in found if not is_heading(s.text)), text.strip().split("\n")[0])
+        try:
+            pieces, _ = views.draft_pieces(text, found)
+            job.saved = history.start_draft(job_id, title, wanted.company, company, about, pieces)
+        except HistoryError:
+            pass  # 기록하지 못해도 대조는 한다. 화면에는 저장하지 못했다고 나온다
         jobs[job_id] = job
-        while len(jobs) > KEPT_JOBS:
-            _, old = jobs.popitem(last=False)
-            old.stop.set()
-        threading.Thread(
-            target=run_job, args=(library, pace, job, wanted, text, marks, llm), daemon=True
-        ).start()
-        return {"id": job_id}
+        while len(jobs) > KEPT_JOBS:  # 끝난 것부터 잊는다
+            old = next((i for i, j in jobs.items() if not j.running()), next(iter(jobs)))
+            jobs.pop(old).stop.set()
+        keep = Keeper(history, job_id, job, about)
+        line.add(lambda: run_job(library, pace, job, wanted, text, marks, llm, keep))
+        return {"id": job_id, "saved": job.saved}
 
     @app.get("/api/jobs/{job_id}")
     def job_state(job_id: str, seen: int = -1) -> dict:
@@ -337,7 +376,7 @@ def create_app(
         error, result = job.error, job.result  # 끝났는지 먼저 보아야 마지막 문장을 빠뜨리지 않는다
         return {
             "step": job.step, "done": len(job.ends), "total": job.total, "left": job.time_left(),
-            "part": job.part(seen), "error": error, "result": result,
+            "part": job.part(seen), "error": error, "result": result, "saved": job.saved,
         }
 
     @app.delete("/api/jobs/{job_id}")
@@ -350,12 +389,22 @@ def create_app(
     @app.post("/api/chat")
     def chat(wanted: ChatQuestion) -> dict:
         repo = library.repo()
+        asked = None
         try:
             as_of = f"{date.today():%Y%m%d}"
             name = library.companies(repo).get(wanted.company)
             latest = repo.latest_period(wanted.company, as_of) if name else None
             if not latest:
                 raise HTTPException(404, "받아 둔 공시가 없는 회사입니다.")
+            place = None
+            if wanted.record:
+                try:
+                    place = history.add_question(wanted.record, wanted.question, wanted.company, name)
+                except HistoryError:
+                    pass  # 기록하지 못해도 답은 한다
+            asked = (wanted.record, place)
+            if place is not None:
+                answering.add(asked)
             llm = LLMClient(connect_model(choose(wanted.model)), max_calls=8)
             searcher = library.searcher(repo, wanted.company, as_of)
             searcher.rerank = connect_reranker()
@@ -367,7 +416,7 @@ def create_app(
                 searcher,
                 llm,
             )
-            return {
+            answer = {
                 "text": reply.text,
                 "detail": reply.detail,
                 "formula": reply.formula,
@@ -380,8 +429,71 @@ def create_app(
                 ),
                 "subject": reply.subject.model_dump() if reply.subject else None,
             }
+            saved = False
+            if place is not None:
+                words = f"{wanted.question}\n{reply.text}\n{reply.detail}"
+                try:
+                    saved = history.fill(
+                        wanted.record, {place: {"question": wanted.question, "reply": answer}}, {place: words}
+                    )
+                except HistoryError:
+                    pass
+            return answer | {"saved": saved}
         finally:
+            answering.discard(asked)
             repo.close()
+
+    @app.get("/api/history")
+    def records(q: str = "", limit: int = Query(100, ge=1, le=10_000)) -> dict:
+        found, more = history.recent(q[:100], limit)
+        busy = {i for i, _ in answering.copy()} | {i for i, job in jobs.copy().items() if job.running()}
+        return {
+            "on": history.is_on(), "more": more,
+            "records": [r | {"busy": r["id"] in busy} for r in found],
+        }
+
+    @app.put("/api/history")
+    def turn_history(wanted: Switch) -> dict:
+        history.turn(wanted.on)
+        return {}
+
+    @app.delete("/api/history")
+    def forget_all() -> dict:
+        history.remove_all()
+        for job in jobs.copy().values():
+            if job.saved:
+                job.stop.set()
+        return {}
+
+    @app.get("/api/history/{record_id}")
+    def open_record(record_id: str) -> dict:
+        # 아직 하고 있는지 먼저 보아야, 읽는 사이에 끝난 문장이나 답을 빠뜨리지 않는다
+        job = jobs.get(record_id)
+        running = bool(job and job.running())
+        busy = {place for i, place in answering.copy() if i == record_id}
+        record = history.open(record_id)
+        if not record:
+            raise HTTPException(404, "지워졌거나 없는 기록입니다.")
+        if record["kind"] == ASK:
+            record["contents"] = [c | {"waiting": i in busy} for i, c in enumerate(record["contents"])]
+        return record | {"running": running}
+
+    @app.patch("/api/history/{record_id}")
+    def rename(record_id: str, wanted: Title) -> dict:
+        if not wanted.title.strip() or not history.rename(record_id, wanted.title):
+            raise HTTPException(404, "이름을 바꾸지 못했습니다.")
+        return {}
+
+    @app.delete("/api/history/{record_id}")
+    def forget_record(record_id: str) -> dict:
+        history.remove(record_id)
+        if record_id in jobs:
+            jobs[record_id].stop.set()
+        return {}
+
+    @app.put("/api/history/{record_id}/pieces/{place}")
+    def mark(record_id: str, place: int, wanted: Mark) -> dict:
+        return {"saved": history.mark(record_id, place, wanted.done, wanted.edited)}
 
     @app.get("/api/filings/{doc_id}/section")
     def section(doc_id: str, span: str = "", index: int | None = None) -> dict:
@@ -425,9 +537,52 @@ def company_view(company: Listed, ready: dict[str, str]) -> dict:
     }
 
 
+class Keeper:
+    """대조하는 동안 끝난 문장을 기록에 남긴다. 저장하지 못하거나 저장을 끄면 그만 남기고, 대조는 계속한다."""
+
+    def __init__(self, history: History, record_id: str, job: Job, about: dict):
+        self.history, self.record_id, self.job, self.about = history, record_id, job, about
+
+    def pieces(self, done: dict[int, dict]) -> None:
+        self._try(self.history.fill, done)
+
+    def end(self, more: dict) -> None:
+        self._try(self.history.finish, self.about | more)
+
+    def _try(self, save, what: dict) -> None:
+        if not self.job.saved or not what:
+            return
+        try:
+            self.job.saved = save(self.record_id, what)
+        except HistoryError:
+            self.job.saved = False
+
+
+class Line:
+    """대조를 부탁한 차례대로 한 번에 하나씩 한다. 함께 돌리면 둘 다 느려지고 남은 시간도 틀리게 나온다."""
+
+    def __init__(self):
+        self._waiting: SimpleQueue = SimpleQueue()
+        threading.Thread(target=self._work, daemon=True).start()
+
+    def add(self, work) -> None:
+        self._waiting.put(work)
+
+    def _work(self) -> None:
+        while True:
+            try:
+                self._waiting.get()()
+            except Exception:  # 까닭은 명령 창에 남기고 다음 것을 한다
+                traceback.print_exc()
+
+
 def run_job(
-    library: Library, pace: Pace, job: Job, wanted: Verification, text: str, marks: dict, llm: LLMClient
+    library: Library, pace: Pace, job: Job, wanted: Verification, text: str, marks: dict, llm: LLMClient,
+    keep: Keeper,
 ) -> None:
+    if job.stop.is_set():
+        return
+    job.step = "공시를 읽는 중입니다"
     repo = library.repo()
 
     def report(result: SentenceResult) -> None:
@@ -435,6 +590,7 @@ def run_job(
             raise Stopped
         place, counted = places[result.sentence.number - 1], not is_heading(result.sentence.text)
         job.pieces[place] = views.sentence_view(repo, result)
+        keep.pieces({place: job.pieces[place]})
         job.finished.append(place)
         if counted:
             job.ends.append(time.monotonic() - job.began)
@@ -460,26 +616,31 @@ def run_job(
             return
         job.step = "문장을 공시와 비교하는 중입니다"
         job.pieces, places = views.draft_pieces(text, split_sentences(text, marks), parts)
+        keep.pieces({i: p for i, p in enumerate(job.pieces) if "kind" in p})
         job.showing = bool(parts)
         job.began = time.monotonic()
         results = Verifier(calc, searcher, llm, listed_names(library.data_dir)).run(text, report, marks)
         if results and all(r.problem for r in results):
+            keep.end({"problem": results[0].problem})
             job.error = results[0].problem
             return
         if sum(bool(r.problem) for r in results) * 10 <= len(results):  # 도중에 모델이 꺼지면 빨리 끝난 것처럼 보인다
             pace.learn(wanted.model, job.ends, time.monotonic() - job.began)
         cost = llm.usage.cost(llm.backend.model)
-        job.result = {
-            "pieces": job.pieces,
+        about = {
             "model": llm.backend.model,
             "calls": llm.usage.calls,
             "cost": f"{cost:.4f}" if cost is not None else "",
             "notice": "" if searcher.rerank else OFF,
         }
+        keep.end(about)
+        job.result = {"pieces": job.pieces, **keep.about, **about}
     except Stopped:
         pass
     except Exception as error:  # 화면이 끝없이 기다리지 않게 한다
-        job.error = f"대조하다가 멈췄습니다 ({type(error).__name__})"
+        problem = f"대조하다가 멈췄습니다 ({type(error).__name__})"
+        keep.end({"problem": problem})
+        job.error = problem
         raise
     finally:
         repo.close()

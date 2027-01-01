@@ -21,6 +21,7 @@ So Tracer splits the work. The AI reads what a sentence means and judges whether
 
 - **Check a draft.** Paste text or upload a PDF, Word or Hangul file. Tracer finds the company, downloads its last three years of filings, and checks each sentence and table. For a wrong number it shows the correct value, the formula and the likely cause.
 - **Ask the filings.** Ask things like "Show sales and operating margin for the last three years" or "What are the main raw materials?" in Korean. Tracer answers from the filings and opens the source. Answers it is unsure about are marked.
+- **Return to past work.** Questions and check results are saved on your PC only. Reopen a past chat and keep asking, or reopen a checked draft and keep editing. You can turn saving off or delete the history.
 
 ## Architecture
 

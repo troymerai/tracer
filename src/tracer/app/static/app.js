@@ -208,7 +208,8 @@ function photoBox(table, i) {
 }
 function resetStart() {
   $('txt').value = '';
-  byHand = false;
+  byHand = queued = false;
+  fail('');
   findCompany();
   parts = NOTHING;
   drawParts();
@@ -242,17 +243,22 @@ async function start() {
     queued = true; // 공시를 다 받으면 이어서 대조한다
     return;
   }
+  let begun;
   try {
-    job = (await post('/api/verifications', {
+    begun = await post('/api/verifications', {
       company: company.code, as_of: $('day').value, model: $('model').value, text: $('txt').value,
       tables: parts.tables.map(t => ({ ...t, photo: t.photo ? '사진' : '' })), charts: parts.charts,
-    })).id;
+    });
   } catch (error) {
     return fail(error.message);
   }
+  job = begun.id;
+  draftId = begun.saved ? begun.id : '';
+  result = null;
   stage = 'run';
   progress({ step: '공시를 읽는 중입니다', done: 0, total: 1 });
   draw();
+  loadList();
   watch(job);
 }
 function progress(state) {
@@ -277,6 +283,7 @@ async function watch(id) {
     }
     if (job !== id) return;
     progress(state);
+    if (state.saved === false && draftId && result) result.unsaved = true;
     if (state.part) {
       seen = state.part.seen;
       take(state.part);
@@ -287,14 +294,18 @@ async function watch(id) {
 }
 // 끝난 문장부터 보여 준다. 나머지는 대조하는 동안에도 앞의 것을 고칠 수 있다.
 function take({ pieces, changed = {} }) {
-  const opened = !pieces && result.pieces[cur]?.waiting;
-  if (pieces) result = { pieces };
-  for (const [i, piece] of Object.entries(changed)) result.pieces[i] = piece;
+  const waited = result?.pieces[cur]?.waiting;
+  const merge = (piece, i) => ({ ...piece, ...kept(result?.pieces[i] ?? {}) });
+  if (!result) {
+    cur = -1;
+    resetStart(); // 이제 초안은 결과에 들어 있다
+  }
+  if (pieces) result = { ...result, pieces: pieces.map(merge) };
+  for (const [i, piece] of Object.entries(changed)) result.pieces[i] = merge(piece, i);
   stage = 'review';
-  if (pieces) cur = -1;
   const next = cur < 0 ? nextOne() : undefined;
   if (next !== undefined) pick(next);
-  else if (opened && !result.pieces[cur].waiting) pick(cur); // 기다리며 보고 있던 문장이 끝났다
+  else if (waited && !result.pieces[cur].waiting) pick(cur); // 기다리며 보고 있던 문장이 끝났다
   else if (pieces) draw();
   else redraw();
 }
@@ -302,10 +313,14 @@ function take({ pieces, changed = {} }) {
 function end(rest, problem = '') {
   forget();
   if (stage !== 'review') {
+    // 나온 결과가 없고 초안은 화면에 그대로 있다. 다시 누르면 새로 기록한다
+    if (draftId) api(`/api/history/${draftId}`, { method: 'DELETE' }).catch(() => {}).then(loadList);
+    draftId = '';
     stage = 'start';
     draw();
     return fail(problem);
   }
+  loadList();
   Object.assign(result, { ...rest, problem, pieces: rest.pieces?.map((p, i) => ({ ...p, ...kept(result.pieces[i]) })) ?? result.pieces });
   if (cur < 0) finish();
   else redraw();
@@ -314,6 +329,18 @@ const kept = ({ done, edited, open }) => ({ ...(done && { done, edited }), ...(o
 function forget() {
   if (job) fetch(`/api/jobs/${job}`, { method: 'DELETE', keepalive: true }).catch(() => {});
   job = null;
+}
+
+// 보던 초안을 접는다. 기록에 남기고 있으면 대조는 뒤에서 계속한다.
+function leaveDraft() {
+  if (!draftId) forget();
+  if (stage === 'run') resetStart();
+  job = result = null;
+  draftId = '';
+  stage = 'start';
+  cur = 0;
+  editing = false;
+  shown.draft = null;
 }
 
 /* ---------- 문장 고치기 ---------- */
@@ -461,7 +488,8 @@ function card() {
     const all = checked.filter(isSentence), tables = checked.length - all.length;
     const kept = all.filter(p => p.done === 'keep').length;
     box.classList.add('calm');
-    box.append(make('p', 'h', all.length ? '문장을 모두 확인했습니다' : '고칠 문장이 없습니다'));
+    const nothing = result.pieces.every(p => !isSentence(p) || p.waiting) && result.pieces.some(p => p.waiting);
+    box.append(make('p', 'h', nothing ? '대조하지 못한 초안입니다' : all.length ? '문장을 모두 확인했습니다' : '고칠 문장이 없습니다'));
     if (tables) box.append(make('p', '', `숫자가 다르거나 확실하지 않은 표와 그래프 ${tables}개를 확인했습니다`));
     const aside = result.pieces.filter(p => p.claims?.some(c => c.verdict === '확인 대상 아님')).length;
     if (aside) box.append(make('p', '', `전망, 주가, 투자의견을 말한 문장 ${aside}개는 공시로 확인할 수 없어 대조하지 않았습니다`));
@@ -469,8 +497,11 @@ function card() {
     const skipped = result.pieces.filter(p => p.waiting).length;
     if (skipped) box.append(make('p', '', `${(result.problem || '대조를 그만두었습니다').replace(/\.$/, '')}. ${skipped}문장은 대조하지 않았습니다`));
     const cost = result.cost ? `, 약 $${result.cost}` : '';
+    if (result.as_of) box.append(make('p', 'c', `초안 작성일 ${result.as_of.replaceAll('-', '.')}`));
     if (result.model) box.append(make('p', 'c', `${result.model}, 호출 ${result.calls}번${cost}`));
     if (result.notice) box.append(make('p', 'c', result.notice));
+    if (keeping && !draftId) box.append(make('p', 'c', '이 결과는 이전 기록에 남지 않았습니다'));
+    else if (keeping && result.unsaved) box.append(make('p', 'c', '이 결과와 고친 것 가운데 이전 기록에 남지 않은 것이 있습니다'));
     button('고친 초안 복사', async event => {
       const target = event.currentTarget;
       try {
@@ -480,13 +511,7 @@ function card() {
         target.textContent = '복사하지 못했습니다';
       }
     }, true);
-    button('새 초안 대조', () => {
-      stage = 'start';
-      result = null;
-      shown.draft = null;
-      resetStart();
-      draw();
-    });
+    button('새 초안 대조', () => { leaveDraft(); draw(); });
     box.append(row);
     return box;
   }
@@ -499,6 +524,7 @@ function card() {
     piece.done = done;
     piece.edited = edited;
     editing = false;
+    remember(cur);
     drawNote();
     $('card').querySelector('.go').focus({ preventScroll: true });
   };
@@ -522,7 +548,7 @@ function card() {
     box.classList.add('calm');
     box.append(make('p', 'h', DONE[piece.done]));
     move();
-    button('되돌리기', () => { delete piece.done; delete piece.edited; drawNote(); });
+    button('되돌리기', () => { delete piece.done; delete piece.edited; remember(cur); drawNote(); });
     box.append(row);
     return box;
   }
@@ -566,6 +592,16 @@ function card() {
   }
   box.append(row);
   return box;
+}
+// 고친 것을 기록에 남긴다. 고친 차례대로 보낸다.
+let sending = Promise.resolve();
+function remember(i) {
+  const id = draftId, mine = result;
+  if (!id) return;
+  const { done = null, edited = null } = mine.pieces[i];
+  sending = sending.then(() => api(`/api/history/${id}/pieces/${i}`, {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ done, edited }),
+  })).catch(() => ({ saved: false })).then(({ saved }) => { if (!saved) mine.unsaved = true; });
 }
 function drawBar() {
   const left = toCheck().filter(i => !result.pieces[i].done).length;
@@ -662,6 +698,8 @@ const FIRST = ['3분기 영업이익률이 얼마야?', '전환사채는 얼마�
 let log = [];
 let subject = null;
 let chatTurn = 0;
+const newId = () => crypto.randomUUID().replaceAll('-', '');
+let chatId = newId(); // 이 대화의 기록. 첫 질문을 보낼 때 저장된다
 
 function valueTable([head, ...rows]) {
   const table = make('table');
@@ -694,6 +732,7 @@ function drawLog() {
       if (formula) box.append(make('p', 'c', formula));
       if (detail) box.append(make('p', '', detail));
       box.append(...sources.map(sourceButton));
+      if (keeping && !entry.saved) box.append(make('p', 'c', '이 답은 이전 기록에 남지 않았습니다'));
     }
   }
   const last = log.at(-1);
@@ -707,21 +746,25 @@ function drawLog() {
     out.push(box);
   }
   $('log').replaceChildren(...out);
+  markNow();
 }
 const answering = () => log.length > 0 && !log.at(-1).reply && !log.at(-1).error;
 async function say(question) {
   if (!usable() || answering()) return;
-  const entry = { question };
+  const entry = { question, saved: keeping };
   const turn = chatTurn;
   log.push(entry);
   drawLog();
   $('chat').scrollTop = $('chat').scrollHeight;
+  const sent = post('/api/chat', {
+    record: chatId, company: company.code, model: $('model').value, question, previous: subject,
+  });
+  setTimeout(loadList, 300); // 질문은 답이 나오기 전에 저장된다
   try {
-    const reply = await post('/api/chat', {
-      company: company.code, model: $('model').value, question, previous: subject,
-    });
+    const reply = await sent.finally(() => { loadList(); });
     if (turn !== chatTurn) return;
     entry.reply = reply;
+    entry.saved = reply.saved;
     subject = reply.subject;
     if (reply.sources.length) {
       shown.ask = reply.sources[0];
@@ -736,6 +779,7 @@ async function say(question) {
 }
 function newChat() {
   chatTurn++;
+  chatId = newId();
   log = [];
   subject = null;
   shown.ask = null;
@@ -897,7 +941,7 @@ function picker(id) {
     }
   };
 }
-function choose(picked) {
+function choose(picked, download = true) {
   const known = info.companies.find(c => c.code === picked.code);
   if (company?.code !== picked.code) {
     // 자동으로 찾은 회사를 처음 받던 중에 다른 회사로 바꾸었다. 받던 것은 남아 있어 나중에 이어서 받는다.
@@ -909,7 +953,7 @@ function choose(picked) {
   }
   // 오늘 이미 확인한 회사는 다시 묻지 않는다. 버튼으로는 언제든 확인할 수 있다.
   const today = new Date().toLocaleDateString('sv');
-  if (company.ready && company.checked?.slice(0, 10) === today) drawCompany();
+  if (!download || (company.ready && company.checked?.slice(0, 10) === today)) drawCompany();
   else fetchCompany();
 }
 async function fetchCompany() {
@@ -994,7 +1038,10 @@ function companyState() {
     if (company.problem || state.can_retry) box.push(again(company.ready || company.problem ? '다시 시도' : '이어서 받기'));
     return box;
   }
-  if (!company.ready) return box;
+  if (!company.ready) {
+    if (!company.starting) box.push(make('p', '', NO_FILINGS), again('공시 받기'));
+    return box;
+  }
   const at = company.checked ? `${company.checked.slice(0, 16).replace('T', ' ').replaceAll('-', '.')}에 확인했습니다.` : '';
   box.push(make('p', '', [state?.message, at].filter(Boolean).join(' ')));
   for (const note of state?.notes ?? []) box.push(make('p', '', note));
@@ -1002,6 +1049,7 @@ function companyState() {
   return box;
 }
 const OLD_ONES = '예전에 받아 둔 공시로는 지금도 대조하고 물어볼 수 있습니다.';
+const NO_FILINGS = '이 회사의 공시가 이 PC에 없습니다. 이어서 묻거나 원문을 보려면 먼저 받아 주세요.';
 const FIRST_TIME = '처음 보는 회사라 최근 3년 공시를 모두 받습니다. 보통 10~20초 걸립니다. Tracer를 켜 둔 명령 창만 닫지 않으면 브라우저를 닫아도 계속 받습니다.';
 function drawCompany() {
   for (const id of ['company', 'chat-company']) {
@@ -1040,6 +1088,233 @@ function resumeCompany() {
   drawCompany();
 }
 
+/* ---------- 이전 기록 ---------- */
+const MORE = 100;
+let records = [];
+let keeping = true; // 기록 저장이 켜져 있는지
+let draftId = ''; // 보고 있는 초안의 기록. 저장하지 않으면 비어 있다
+let listSize = MORE, listTurn = 0, listTimer = 0, listSeen = '';
+let naming = false; // 이름을 바꾸는 중이면 목록을 다시 그리지 않는다
+let openTurn = 0;
+const current = () => (tab === 'draft' ? draftId : log.length ? chatId : '');
+
+async function loadList() {
+  clearTimeout(listTimer);
+  const mine = ++listTurn;
+  const query = $('find').value.trim();
+  let found;
+  try {
+    found = await api(`/api/history?${new URLSearchParams({ q: query, limit: listSize })}`);
+  } catch (error) {
+    if (mine !== listTurn) return;
+    listSeen = '';
+    return $('records').replaceChildren(make('p', '', error.message));
+  }
+  if (mine !== listTurn) return;
+  ({ records, on: keeping } = found);
+  $('saving').textContent = `기록 저장: ${keeping ? '켜짐' : '꺼짐'}`;
+  $('saving').setAttribute('aria-checked', keeping);
+  $('saving-note').textContent = keeping ? '' : '지금부터 묻고 대조하는 것은 남지 않습니다. 이미 있는 기록은 그대로입니다.';
+  if (records.some(one => one.busy)) listTimer = setTimeout(loadList, 2000);
+  const seen = JSON.stringify([found, query, new Date().toDateString()]);
+  if (naming || seen === listSeen) return;
+  listSeen = seen;
+  drawList(found.more, query);
+}
+function drawList(more, query) {
+  const menu = $('records').querySelector('.menu')?.dataset.id;
+  const held = document.activeElement.closest('.rec');
+  const place = held ? [...held.querySelectorAll('button')].indexOf(document.activeElement) : -1;
+  const out = [];
+  let group = '';
+  for (const one of records) {
+    const name = dayGroup(one.used_at);
+    if (name !== group) out.push(make('h2', '', group = name));
+    out.push(recordRow(one));
+  }
+  if (!records.length) out.push(make('p', '', query ? '찾는 기록이 없습니다.' : '질문하거나 초안을 대조하면 여기에 남습니다.'));
+  if (more) {
+    const b = make('button', 'btn sm', '더 보기');
+    b.onclick = () => { listSize += MORE; loadList(); };
+    out.push(b);
+  }
+  $('records').replaceChildren(...out);
+  if (menu) $('records').querySelector(`[data-id="${menu}"]`)?.classList.add('menu');
+  markNow();
+  if (held) $('records').querySelector(`[data-id="${held.dataset.id}"]`)?.querySelectorAll('button')[place]?.focus({ preventScroll: true });
+}
+function dayGroup(at) {
+  const midnight = time => new Date(time).setHours(0, 0, 0, 0);
+  const days = Math.round((midnight(Date.now()) - midnight(at)) / 86_400_000);
+  return days <= 0 ? '오늘' : days <= 7 ? '지난 7일' : days <= 30 ? '지난 30일' : '그 전';
+}
+function recordRow(one) {
+  const row = make('div', 'rec'), open = make('button', 'open'), acts = make('div', 'acts');
+  const ask = one.kind === 'ask';
+  row.dataset.id = one.id;
+  open.title = one.title;
+  const doing = one.busy && (ask ? '답하는 중' : '대조하는 중');
+  open.append(make('span', '', one.title), make('span', '', [ask ? '질문' : '초안 대조', one.company, doing].filter(Boolean).join(' · ')));
+  open.onclick = () => openRecord(one.id, one.kind);
+  const rename = make('button', '', '이름 바꾸기'), remove = make('button', '', '지우기');
+  rename.onclick = () => renameRow(row, one);
+  remove.onclick = async () => {
+    const what = ask ? '질문과 답이' : '초안과 대조 결과가';
+    if (await sure('이 기록을 지울까요?', `"${one.title}"의 ${what} 이 PC에서 지워집니다. 되돌릴 수 없습니다.`, '지우기')) wipe(one.id);
+  };
+  acts.append(rename, remove);
+  const more = make('button', 'more', '⋯');
+  more.setAttribute('aria-label', `${one.title}: 이름 바꾸기, 지우기`);
+  more.onclick = () => {
+    for (const other of $('records').querySelectorAll('.menu')) if (other !== row) other.classList.remove('menu');
+    more.setAttribute('aria-expanded', row.classList.toggle('menu'));
+  };
+  row.append(open, more, acts);
+  return row;
+}
+function renameRow(row, one) {
+  const input = make('input');
+  input.value = one.title;
+  input.maxLength = 200;
+  input.setAttribute('aria-label', '기록 이름');
+  naming = true;
+  const close = async save => {
+    if (!naming) return;
+    naming = false;
+    listSeen = '';
+    const title = input.value.trim();
+    if (save && title && title !== one.title) {
+      await api(`/api/history/${one.id}`, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title }),
+      }).catch(() => {});
+    }
+    loadList();
+  };
+  input.onblur = () => close(true);
+  input.onkeydown = event => {
+    if (event.isComposing) return;
+    if (event.key === 'Enter') close(true);
+    if (event.key === 'Escape') close(false);
+  };
+  row.classList.remove('menu');
+  row.replaceChildren(input);
+  input.select();
+}
+// 기록을 지운다. 번호가 없으면 모두 지운다. 보고 있던 것이면 새로 시작한다.
+async function wipe(id) {
+  try {
+    await api(id ? `/api/history/${id}` : '/api/history', { method: 'DELETE' });
+  } catch (error) {
+    listSeen = '';
+    return $('records').prepend(make('p', '', error.message));
+  }
+  if (draftId && (!id || id === draftId)) leaveDraft();
+  if (log.length && (!id || id === chatId)) newChat();
+  draw();
+  loadList();
+}
+// 떠나면 다시 볼 수 없는 작업이 있으면 먼저 묻는다.
+async function mayLeave(kind) {
+  const lost = kind === 'draft' ? stage !== 'start' && (!draftId || result?.unsaved) : log.some(e => !e.saved && !e.error);
+  const why = keeping ? '지금 작업 가운데 이전 기록에 남지 않은 것이 있습니다.' : '기록 저장이 꺼져 있어 지금 작업은 남지 않습니다.';
+  return !lost || sure('지금 작업을 닫을까요?', `${why} 닫으면 다시 볼 수 없습니다.`, '닫기');
+}
+async function startNew() {
+  if (!await mayLeave(tab)) return;
+  openTurn++;
+  if (tab === 'ask') newChat();
+  else if (stage === 'start') resetStart();
+  else leaveDraft();
+  draw();
+  if (small()) fold(true);
+  (tab === 'ask' ? $('msg') : $('txt')).focus({ preventScroll: true });
+}
+async function openRecord(id, kind) {
+  const mine = ++openTurn;
+  const loaded = kind === 'draft' ? id === draftId : log.length && id === chatId;
+  if (!loaded) {
+    if (kind && !await mayLeave(kind)) return;
+    let record;
+    try {
+      record = await api(`/api/history/${id}`);
+    } catch {
+      listSeen = '';
+      return loadList(); // 다른 창에서 지웠다
+    }
+    if (mine !== openTurn) return;
+    if (record.kind === 'draft') showDraft(record);
+    else showChat(record);
+  } else {
+    go(kind);
+  }
+  if (small()) fold(true);
+}
+function showDraft(record) {
+  leaveDraft();
+  draftId = record.id;
+  result = { ...record.about, pieces: record.contents };
+  stage = 'review';
+  cur = -1;
+  if (record.running) watch(job = record.id);
+  go('draft');
+  finish(); // 확인할 문장이 남아 있으면 그 문장을 연다
+}
+function showChat(record) {
+  const known = info.companies.some(c => c.code === record.code);
+  if (company?.code !== record.code) choose({ code: record.code, name: record.company }, known);
+  newChat();
+  chatId = record.id;
+  fillChat(record);
+  go('ask');
+  $('chat').scrollTop = $('chat').scrollHeight;
+  waitAnswer(chatTurn);
+}
+function fillChat({ contents }) {
+  log = contents.map(({ question, reply, waiting }) => ({
+    question, reply, saved: true, error: reply || waiting ? '' : '답을 받지 못한 질문입니다. 다시 물어봐 주세요.',
+  }));
+  const answers = log.flatMap(e => (e.reply ? [e.reply] : []));
+  subject = answers.at(-1)?.subject ?? null;
+  shown.ask = answers.findLast(a => a.sources.length)?.sources[0] ?? null;
+}
+// 답을 만드는 동안 다른 기록을 보다가 돌아왔다.
+async function waitAnswer(turn) {
+  while (turn === chatTurn && answering()) {
+    await new Promise(done => setTimeout(done, 1000));
+    const record = await api(`/api/history/${chatId}`).catch(() => null);
+    if (turn !== chatTurn) return;
+    if (record) fillChat(record);
+    else log.at(-1).error = '답을 받지 못했습니다.';
+    if (answering()) continue;
+    if (tab === 'ask') draw();
+    $('chat').scrollTop = $('chat').scrollHeight;
+  }
+}
+// 보고 있는 기록을 목록과 주소에 표시한다. 새로 고쳐도 그 기록이 다시 열린다.
+function markNow() {
+  const id = current();
+  for (const row of $('records').querySelectorAll('.rec')) {
+    row.classList.toggle('on', row.dataset.id === id);
+    row.querySelector('.open')?.setAttribute('aria-current', row.dataset.id === id);
+  }
+  history.replaceState(null, '', `#${tab}${id && `/${id}`}`);
+}
+function fold(closed) {
+  $('side').classList.toggle('folded', closed);
+  $('fold').textContent = closed ? '이전 기록 열기' : '접기';
+  $('fold').setAttribute('aria-expanded', !closed);
+}
+function sure(title, text, label) {
+  const box = $('sure');
+  $('sure-title').textContent = title;
+  $('sure-text').textContent = text;
+  $('sure-yes').textContent = label;
+  box.returnValue = '';
+  box.showModal();
+  $('sure-no').focus();
+  return new Promise(done => { box.onclose = () => done(box.returnValue === 'yes'); });
+}
+
 /* ---------- 화면 ---------- */
 function draw() {
   const onDraft = tab === 'draft', review = stage === 'review';
@@ -1057,6 +1332,7 @@ function draw() {
   if (review) drawNote();
   if (!onDraft) drawLog();
   if (!alone) show(shown[tab]);
+  markNow();
 }
 function drawModel() {
   const local = info.models.find(m => m.name === $('model').value)?.local;
@@ -1067,7 +1343,6 @@ function drawModel() {
 }
 function go(name) {
   tab = name;
-  history.replaceState(null, '', name === 'ask' ? '#ask' : '#draft');
   draw();
 }
 
@@ -1088,7 +1363,7 @@ $('txt').oninput = event => {
   clearTimeout(typing);
   typing = setTimeout(findCompany, pasted ? 0 : 700);
 };
-addEventListener('pagehide', forget);
+addEventListener('pagehide', () => { if (!draftId) forget(); }); // 기록에 남기는 대조는 브라우저를 닫아도 계속한다
 $('run').onclick = run;
 $('stop').onclick = $('halt').onclick = () => end({});
 $('note').onclick = event => {
@@ -1112,6 +1387,26 @@ $('model').onchange = drawModel;
 $('up').onclick = () => (tab === 'draft' ? $('card') : $('log').lastChild).scrollIntoView({ block: 'center' });
 $('t-draft').onclick = () => go('draft');
 $('t-ask').onclick = () => go('ask');
+$('fresh').onclick = startNew;
+$('fold').onclick = () => {
+  const closed = !$('side').classList.contains('folded');
+  fold(closed);
+  localStorage.setItem('side', closed ? 'folded' : 'open');
+};
+let finding = 0;
+$('find').oninput = () => { clearTimeout(finding); listSize = MORE; finding = setTimeout(loadList, 200); };
+$('saving').onclick = async () => {
+  await api('/api/history', {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ on: !keeping }),
+  }).catch(() => {});
+  await loadList();
+  drawLog();
+};
+$('wipe').onclick = async () => {
+  if (await sure('이전 기록을 모두 지울까요?', '질문과 답, 초안과 대조 결과가 이 PC에서 모두 지워집니다. 되돌릴 수 없습니다. 받아 둔 공시는 그대로 둡니다.', '모두 지우기')) wipe();
+};
+$('sure-yes').onclick = () => $('sure').close('yes');
+$('sure-no').onclick = () => $('sure').close('');
 
 (async () => {
   try {
@@ -1119,6 +1414,8 @@ $('t-ask').onclick = () => go('ask');
   } catch (error) {
     return fail(error.message);
   }
+  const [name, id] = location.hash.slice(1).split('/');
+  fold(small() || (localStorage.getItem('side') ?? (innerWidth < 1200 ? 'folded' : 'open')) === 'folded');
   const option = (value, text) => { const o = make('option', '', text); o.value = value; return o; };
   $('model').append(...info.models.map(m => option(m.name, m.label)));
   $('model').value = info.model;
@@ -1127,5 +1424,7 @@ $('t-ask').onclick = () => go('ask');
   for (const id of ['company', 'chat-company']) picker(id);
   resumeCompany();
   findCompany(); // 새로 고쳐도 브라우저가 글을 남겨 둘 때가 있다
-  go(location.hash === '#ask' ? 'ask' : 'draft');
+  go(name === 'ask' ? 'ask' : 'draft');
+  await loadList();
+  if (id) openRecord(id);
 })();

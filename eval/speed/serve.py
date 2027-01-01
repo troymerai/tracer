@@ -6,6 +6,7 @@
 """
 
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -21,6 +22,9 @@ def main() -> None:
 
     from tracer.app import server
 
+    if hasattr(server, "History"):  # 재는 초안이 사용자의 이전 기록에 섞이지 않게 한다. 예전 코드에는 기록이 없다
+        history = server.History
+        server.History = lambda path: history(Path(tempfile.gettempdir()) / "tracer-speed-history.db")
     app = server.create_app(data_dir)
     app.router.routes.insert(0, _route(timers, missing))
     uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
