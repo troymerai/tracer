@@ -13,7 +13,7 @@ import uuid
 from collections import OrderedDict
 from collections.abc import Callable, Iterator
 from concurrent.futures import Future
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import asynccontextmanager, contextmanager, nullcontext
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -28,6 +28,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from tracer.app import views
+from tracer.app.engine import Engine, Left, Waking
 from tracer.app.fetching import Busy, Fetcher, connect_dart
 from tracer.app.forms import ChartForm, TableForm, draft_form, marked_lines
 from tracer.app.pace import Pace, left
@@ -104,6 +105,7 @@ class Stopped(Exception):
 class Job:
     total: int
     step: str = "앞에서 시작한 대조가 끝나기를 기다리는 중입니다"
+    waking: str = ""  # 체험판에서 모델이 켜지기를 기다리는 동안 보여 줄 말
     error: str = ""
     result: dict | None = None
     began: float = 0  # 문장을 대조하기 시작한 때
@@ -120,6 +122,8 @@ class Job:
         return not (self.error or self.result or self.stop.is_set())
 
     def time_left(self) -> str:
+        if self.waking:  # 모델이 켜진 뒤에 걸릴 시간만 어림할 수 있다
+            return ""
         return left(self.total, [*self.ends], time.monotonic() - self.began if self.began else 0, self.usual)
 
     def part(self, seen: int) -> dict | None:
@@ -201,6 +205,7 @@ class Trial:
     model: ModelChoice
     hosts: frozenset[str]
     view: Callable[[], dict]  # 화면에 알려 줄 것. 끝나는 날, 예시 초안
+    engine: Engine | None = None  # 모델을 쓸 때만 켠다. 없으면 켜져 있는 모델을 그대로 쓴다
 
 
 def create_app(
@@ -223,6 +228,7 @@ def create_app(
     # 체험판에는 오픈다트를 부를 길을 주지 않는다. 다른 사람이 만든 사람의 키를 쓰게 되기 때문이다
     fetcher = Fetcher(data_dir, library.repo, None if trial else connect_dart, library.fetched)
     pace = Pace()
+    engine = trial.engine if trial else None
 
     def models() -> list[ModelChoice]:
         return [trial.model] if trial else offered()
@@ -268,6 +274,10 @@ def create_app(
     @app.exception_handler(HistoryError)
     async def say_why_history(request: Request, error: HistoryError):
         return JSONResponse({"detail": str(error)}, 500)
+
+    @app.exception_handler(Waking)
+    async def say_waking(request: Request, error: Waking):
+        return JSONResponse({"detail": str(error)}, 503)  # 화면은 이 번호를 보고 조금 뒤에 다시 묻는다
 
     @app.exception_handler(Busy)
     async def say_busy(request: Request, error: Busy):
@@ -404,7 +414,17 @@ def create_app(
             old = next((i for i, j in jobs.items() if not j.running()), next(iter(jobs)))
             jobs.pop(old).stop.set()
         keep = Keeper(history, job_id, job, about)
-        line.add(lambda: run_job(library, pace, job, wanted, text, marks, llm, keep))
+
+        def work() -> None:
+            try:
+                with engine.ready(lambda step: setattr(job, "waking", step), job.stop.is_set) if engine else nullcontext():
+                    run_job(library, pace, job, wanted, text, marks, llm, keep)
+            except Left:
+                pass
+            except LLMUnavailable as error:
+                job.error = str(error)
+
+        line.add(work)
         return {"id": job_id, "saved": job.saved}
 
     @app.get("/api/jobs/{job_id}")
@@ -415,7 +435,7 @@ def create_app(
         job.asked_at = time.monotonic()
         error, result = job.error, job.result  # 끝났는지 먼저 보아야 마지막 문장을 빠뜨리지 않는다
         return {
-            "step": job.step, "done": len(job.ends), "total": job.total, "left": job.time_left(),
+            "step": job.waking or job.step, "done": len(job.ends), "total": job.total, "left": job.time_left(),
             "part": job.part(seen), "error": error, "result": result, "saved": job.saved,
         }
 
@@ -428,6 +448,10 @@ def create_app(
 
     @app.post("/api/chat")
     def chat(wanted: ChatQuestion) -> dict:
+        with engine.ready_or_wake() if engine else nullcontext():
+            return answer_to(wanted)
+
+    def answer_to(wanted: ChatQuestion) -> dict:
         repo = library.repo(wanted.company)
         asked = None
         try:

@@ -149,7 +149,7 @@ def test_local_model_only(tmp_path, monkeypatch):
     """모델이 꺼져 있어도 OpenAI나 게이트웨이로 가지 않고, 주소나 명령을 알려 주지도 않는다."""
     wanted = []
 
-    def off(choice):
+    def off(choice, check=True):
         wanted.append(choice.name)
         raise LLMUnavailable("로컬 모델 서버(http://127.0.0.1:8000)에 연결할 수 없습니다.")
 

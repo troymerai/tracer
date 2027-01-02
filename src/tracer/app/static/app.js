@@ -726,7 +726,7 @@ function drawLog() {
     const box = make('div', 'it');
     out.push(box);
     if (entry.error) box.append(make('p', '', entry.error));
-    else if (!entry.reply) box.append(make('p', '', '공시를 찾는 중입니다'));
+    else if (!entry.reply) box.append(make('p', '', entry.wait || '공시를 찾는 중입니다'));
     else {
       const { text, detail, formula, tables, sources, unsure } = entry.reply;
       if (unsure) box.append(make('p', 'un', '확실하지 않은 답입니다'));
@@ -758,9 +758,9 @@ async function say(question) {
   log.push(entry);
   drawLog();
   $('chat').scrollTop = $('chat').scrollHeight;
-  const sent = post('/api/chat', {
+  const sent = answerTo({
     record: chatId, company: company.code, model: $('model').value, question, previous: subject,
-  });
+  }, entry, turn);
   setTimeout(loadList, 300); // 질문은 답이 나오기 전에 저장된다
   try {
     const reply = await sent.finally(() => { loadList(); });
@@ -778,6 +778,22 @@ async function say(question) {
   }
   drawLog();
   if (tab === 'ask') $('chat').scrollTop = $('chat').scrollHeight;
+}
+// 체험판은 모델을 내려 두었다가 물으면 켠다. 켜질 때까지 까닭을 보여 주며 다시 묻는다.
+async function answerTo(body, entry, turn) {
+  for (;;) {
+    try {
+      return await post('/api/chat', body);
+    } catch (error) {
+      if (!info.trial || error.status !== 503 || turn !== chatTurn) throw error;
+      if (entry.wait !== error.message) {
+        entry.wait = error.message;
+        drawLog();
+      }
+      await new Promise(done => setTimeout(done, 2000));
+      if (turn !== chatTurn) throw error;
+    }
+  }
 }
 function newChat() {
   chatTurn++;

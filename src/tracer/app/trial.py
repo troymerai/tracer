@@ -24,8 +24,9 @@ from urllib.parse import urlsplit
 from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.routing import compile_path
 
+from tracer.app.engine import Engine, Server, Turn
 from tracer.app.server import LOCAL_HOSTS, Library, Trial, company_names, create_app, where
-from tracer.config import DATA_DIR, ConfigError
+from tracer.config import DATA_DIR, ConfigError, read_setting
 from tracer.llm.client import LLMUnavailable
 from tracer.llm.models import CHOICES, DEFAULT, ModelChoice, connect
 from tracer.store.repo import Repo
@@ -33,6 +34,7 @@ from tracer.store.repo import Repo
 PORT = 8610
 DAYS = 14
 COOKIE = "tracer_trial"
+GPU_TURN = r"D:\arbiter-data\gpu-turn"  # ARBITER와 그래픽카드를 번갈아 쓰려고 함께 보는 폴더. 없으면 혼자 쓴다
 MAX_BODY = 12 * 1024 * 1024  # 올리는 파일은 10MB까지다
 OFF = "지금은 모델이 꺼져 있어 답할 수 없습니다. 링크를 보낸 사람에게 알려 주세요. 입력한 내용은 어디에도 보내지 않았습니다."
 
@@ -261,15 +263,16 @@ def cookie(header: str) -> str:
 
 
 def connect_local(choice: ModelChoice):
-    """이 PC의 모델에만 연결한다. 꺼져 있으면 다른 곳으로 보내지 않고 그만둔다."""
+    """이 PC의 모델에만 연결한다. 꺼져 있어도 다른 곳으로 보내지 않는다. 켜는 일은 engine.py가 한다."""
     try:
-        return connect(CHOICES[DEFAULT])
+        return connect(CHOICES[DEFAULT], check=False)
     except (ConfigError, LLMUnavailable):
         raise LLMUnavailable(OFF) from None
 
 
 def create_trial(
-    data_dir: Path = DATA_DIR, hosts: frozenset[str] = frozenset(), connect_model=connect_local
+    data_dir: Path = DATA_DIR, hosts: frozenset[str] = frozenset(), connect_model=connect_local,
+    engine: Engine | None = None,
 ) -> Gate:
     links = LinkFile(data_dir)
     hosts = frozenset(LOCAL_HOSTS) | hosts
@@ -279,7 +282,7 @@ def create_trial(
         return {"until": f"{link.until:%Y-%m-%d}" if link else "", "example": EXAMPLE}
 
     app = create_app(
-        data_dir, connect_model, trial=Trial(Shelves(data_dir), CHOICES[DEFAULT], hosts, view)
+        data_dir, connect_model, trial=Trial(Shelves(data_dir), CHOICES[DEFAULT], hosts, view, engine)
     )
     return Gate(app, links, hosts)
 
@@ -389,13 +392,11 @@ def serve(port: int = PORT, days: float = DAYS) -> int:
         return 1
     try:
         host = public_host()
-        connect_local(CHOICES[DEFAULT])
     except NotReady as error:
         say(str(error))
         return 1
-    except LLMUnavailable:
-        say("로컬 모델이 꺼져 있습니다. 화면은 열리지만, 모델을 켤 때까지 대조와 질문은 할 수 없습니다.")
-    app = create_trial(hosts=frozenset({host}))
+    engine = Engine(Turn(Path(read_setting("GPU_TURN_DIR", GPU_TURN))), Server(), say, OFF)
+    app = create_trial(hosts=frozenset({host}), engine=engine)
     server = uvicorn.Server(
         uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning", access_log=False, proxy_headers=False)
     )
@@ -413,6 +414,7 @@ def serve(port: int = PORT, days: float = DAYS) -> int:
             return
         link = links.read() or links.issue(days)
         say(f"체험판을 열었습니다. {link.until:%Y-%m-%d %H:%M}까지 쓸 수 있습니다.\n{address(host, outside, link)}")
+        say("모델은 누가 쓰기 시작할 때 저절로 켜고, 10분 동안 아무도 안 쓰면 내립니다.")
 
     def watch() -> None:
         while not server.should_exit:
@@ -428,6 +430,7 @@ def serve(port: int = PORT, days: float = DAYS) -> int:
         server.run()
     finally:
         funnel.close()
+        engine.close()
     return 0
 
 

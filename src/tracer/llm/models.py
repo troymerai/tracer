@@ -52,8 +52,11 @@ def choose(name: str = "") -> ModelChoice:
     return CHOICES[name.lower()]
 
 
-def connect(choice: ModelChoice) -> OpenAIBackend:
-    """고른 모델에만 연결한다. 안 되면 오류를 내고, 다른 모델로 바꾸지 않는다."""
+def connect(choice: ModelChoice, check: bool = True) -> OpenAIBackend:
+    """고른 모델에만 연결한다. 안 되면 오류를 내고, 다른 모델로 바꾸지 않는다.
+
+    check가 거짓이면 로컬 모델이 켜져 있는지 보지 않는다. 나중에 켜서 쓸 때 그렇게 한다.
+    """
     if choice.local:
         url = read_setting("LOCAL_LLM_URL", LOCAL_URL)
         if urlsplit(url).hostname not in ("localhost", "127.0.0.1", "::1"):
@@ -69,7 +72,8 @@ def connect(choice: ModelChoice) -> OpenAIBackend:
             },
             local=True,
         )
-        backend.check()
+        if check:
+            backend.check()
         return backend
     key_name, model, url = "OPENAI_API_KEY", choice.name, OPENAI_URL
     if choice.name == GATEWAY:

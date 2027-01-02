@@ -6,6 +6,11 @@
 export HF_HUB_OFFLINE=1 VLLM_NO_USAGE_STATS=1 DO_NOT_TRACK=1
 trap 'kill $(jobs -p) 2>/dev/null' EXIT
 trap 'exit 0' INT TERM HUP
+# 체험판이 켤 때는 --leash를 붙인다. 체험판이 입력을 닫거나 갑자기 죽으면 모델도 함께 끝나 그래픽카드를 비운다.
+if [ "$1" = --leash ]; then
+  exec 3<&0
+  { cat <&3 > /dev/null; kill $$; } &
+fi
 # 한꺼번에 14개까지만 다룬다. 20개면 글을 담을 메모리가 모자라, 읽던 것을 버리고 처음부터 다시 읽는 일이 잦다.
 ~/vllm/bin/vllm serve RedHatAI/Qwen3.5-9B-quantized.w4a16 \
   --revision bc9c6d5d9bf95c1072b4c245a861d24f3848b6ea \
