@@ -274,7 +274,7 @@ def test_unreadable_hwpx():
 def site(tmp_path, repo, searcher, monkeypatch):  # noqa: F811
     """시험용 DB를 그대로 쓰는 서버."""
     path = repo.db.execute("PRAGMA database_list").fetchone()[2]
-    monkeypatch.setattr(server.Library, "repo", lambda self: server.Repo(server.Path(path)))
+    monkeypatch.setattr(server.Library, "repo", lambda self, *which, **where: server.Repo(server.Path(path)))
     monkeypatch.setattr(server.Library, "searcher", lambda self, *key: searcher)
     monkeypatch.setattr(server, "connect_reranker", lambda: None)
     code = repo.db.execute(
@@ -358,7 +358,7 @@ def test_finished_sentences_are_shown_while_the_rest_is_checked(site):
 def test_filings_are_read_once_and_ahead(tmp_path, repo, monkeypatch):  # noqa: F811
     path = repo.db.execute("PRAGMA database_list").fetchone()[2]
     code = repo.db.execute("SELECT stock_code FROM filing WHERE corp_code = ?", (MPLUS,)).fetchone()[0]
-    monkeypatch.setattr(server.Library, "repo", lambda self: server.Repo(server.Path(path)))
+    monkeypatch.setattr(server.Library, "repo", lambda self, *which, **where: server.Repo(server.Path(path)))
     read = []
     monkeypatch.setattr(server, "load_chunks", lambda *args: read.append(args) or time.sleep(0.1) or CHUNKS)
     library = server.Library(tmp_path)

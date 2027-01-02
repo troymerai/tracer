@@ -3,6 +3,7 @@
 import re
 import time
 import zipfile
+from collections.abc import Container
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -59,12 +60,14 @@ class CompanyList:
     def get(self, stock_code: str) -> Company | None:
         return next((c for c in self.all() if c.stock_code == stock_code), None)
 
-    def search(self, query: str, limit: int = 20) -> list[Company]:
-        """이름이 똑같은 회사, 앞이 같은 회사, 들어 있는 회사 순서로 준다."""
+    def search(self, query: str, limit: int = 20, only: Container[str] | None = None) -> list[Company]:
+        """이름이 똑같은 회사, 앞이 같은 회사, 들어 있는 회사 순서로 준다. only는 이 종목코드 가운데서만 찾는다."""
         if not _plain(query):
             return []
         found = []
         for company in self.all():
+            if only is not None and company.stock_code not in only:
+                continue
             rank = _rank(query, company)
             if rank is not None:
                 found.append((rank, company.is_old, len(company.name), company.name, company))

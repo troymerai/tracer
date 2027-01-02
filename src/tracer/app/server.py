@@ -1,17 +1,19 @@
-"""브라우저 화면이 부르는 API. 이 PC에서만 접속할 수 있다.
+"""브라우저 화면이 부르는 API. 이 PC에서만 접속할 수 있다. 밖에서 여는 체험판은 trial.py가 문을 지킨다.
 
 질문과 대조 결과는 이 PC의 data/history.db에만 남긴다(store/history.py). 화면에서 저장을 끄면 디스크에 쓰지 않고,
 대조 결과도 메모리에만 두었다가 화면을 떠나면 지운다. 올린 파일은 어느 때도 남기지 않는다.
 """
 
 import sqlite3
+import sys
 import threading
 import time
 import traceback
 import uuid
 from collections import OrderedDict
+from collections.abc import Callable, Iterator
 from concurrent.futures import Future
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -39,14 +41,14 @@ from tracer.drafts.sentences import is_heading, shared_kiwi, split_sentences
 from tracer.facts.calc import Calculator
 from tracer.facts.more import TableCalculator
 from tracer.llm.client import LLMClient, LLMError, LLMUnavailable
-from tracer.llm.models import choose, connect, offered
+from tracer.llm.models import ModelChoice, choose, connect, offered
 from tracer.pipeline.charts import check_chart
 from tracer.pipeline.fetch import explain
 from tracer.pipeline.tables import TableChecker
 from tracer.pipeline.verify import SentenceResult, Verifier
 from tracer.retrieval.rerank import OFF, connect_reranker
 from tracer.retrieval.search import Searcher, filings_at, load_chunks
-from tracer.store.history import ASK, History, HistoryError
+from tracer.store.history import ASK, History, HistoryError, NoHistory
 from tracer.store.repo import Repo
 
 STATIC = Path(__file__).with_name("static")
@@ -55,6 +57,7 @@ MAX_SENTENCES = 500  # 제목은 세지 않는다
 CALLS_PER_SENTENCE = 3
 LOCAL_CALLS_PER_SENTENCE = 30  # 로컬 모델은 여러 번 묻고, 돈이 들지 않는다
 KEPT_JOBS = 5
+LEFT_AFTER = 300  # 체험판에서 이 초 동안 화면이 묻지 않으면 떠난 것으로 본다. 뒤에 둔 창은 1분에 한 번만 묻는다
 
 
 class Verification(BaseModel):
@@ -111,6 +114,7 @@ class Job:
     showing: bool = False  # 보여 줄 만한 결과가 하나라도 나왔는지
     saved: bool = False  # 이전 기록에 남기고 있는지
     stop: threading.Event = field(default_factory=threading.Event)
+    asked_at: float = field(default_factory=time.monotonic)  # 화면이 마지막으로 물은 때
 
     def running(self) -> bool:
         return not (self.error or self.result or self.stop.is_set())
@@ -137,15 +141,18 @@ class Library:
         self._searchers: OrderedDict[tuple[str, ...], Future] = OrderedDict()
         self._lock = threading.Lock()
 
-    def repo(self) -> Repo:
-        return Repo(self.data_dir / "tracer.db")
+    def folder(self, stock_code: str = "", doc_id: str = "") -> Path:
+        """그 회사나 공시가 든 폴더. 체험판은 여러 폴더를 함께 본다."""
+        return self.data_dir
+
+    def repo(self, stock_code: str = "", doc_id: str = "") -> Repo:
+        return Repo(self.folder(stock_code, doc_id) / "tracer.db")
 
     def companies(self, repo: Repo) -> dict[str, str]:
-        names = {}
-        for code in repo.stock_codes():
-            folder = next((self.data_dir / "raw").glob(f"{code}_*"), None)
-            names[code] = folder.name.partition("_")[2] if folder else code
-        return names
+        return company_names(self.data_dir, repo)
+
+    def checked(self, repo: Repo) -> dict[str, str | None]:
+        return repo.fetched()
 
     def fetched(self, stock_code: str, changed: bool) -> None:
         """새 공시를 받았으면 예전에 나눈 낱말은 버리고 새로 준비한다."""
@@ -157,7 +164,7 @@ class Library:
     def prepare(self, stock_code: str, as_of: str) -> None:
         """회사를 고르면 뒤에서 미리 읽어 둔다. 대조나 질문을 누를 때쯤이면 끝나 있다."""
         def work() -> None:
-            repo = self.repo()
+            repo = self.repo(stock_code)
             try:
                 self.searcher(repo, stock_code, as_of)
             except sqlite3.Error:
@@ -186,29 +193,57 @@ class Library:
         return made.result()
 
 
+@dataclass(frozen=True)
+class Trial:
+    """체험판에서 달라지는 것. 기록을 남기지 않고, 공시를 새로 받지 않고, 이 모델만 쓴다."""
+
+    library: Library
+    model: ModelChoice
+    hosts: frozenset[str]
+    view: Callable[[], dict]  # 화면에 알려 줄 것. 끝나는 날, 예시 초안
+
+
 def create_app(
-    data_dir: Path = DATA_DIR, connect_model=connect, connect_dart=connect_dart
+    data_dir: Path = DATA_DIR, connect_model=connect, connect_dart=connect_dart, trial: Trial | None = None
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         threading.Thread(target=load_tools, daemon=True).start()
+        if trial:
+            threading.Thread(target=forget_left, daemon=True).start()
         yield
 
     app = FastAPI(title="Tracer", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
-    library = Library(data_dir)
-    history = History(data_dir / "history.db")
+    library = trial.library if trial else Library(data_dir)
+    history = NoHistory() if trial else History(data_dir / "history.db")
+    hosts = trial.hosts if trial else LOCAL_HOSTS
     jobs: OrderedDict[str, Job] = OrderedDict()  # 기록으로 남기면 기록의 번호가 된다
-    line = Line()
+    line = Line(data_dir / "line.lock", quiet=bool(trial))
     answering: set[tuple[str, int]] = set()  # 답을 만들고 있는 질문. (기록, 몇 번째)
-    fetcher = Fetcher(data_dir, library.repo, connect_dart, library.fetched)
+    # 체험판에는 오픈다트를 부를 길을 주지 않는다. 다른 사람이 만든 사람의 키를 쓰게 되기 때문이다
+    fetcher = Fetcher(data_dir, library.repo, None if trial else connect_dart, library.fetched)
     pace = Pace()
+
+    def models() -> list[ModelChoice]:
+        return [trial.model] if trial else offered()
+
+    def model_of(name: str) -> ModelChoice:
+        return trial.model if trial else choose(name)
+
+    def forget_left() -> None:
+        """창을 닫지 않고 떠난 사람의 초안을 메모리에서 지우고 대조를 멈춘다."""
+        while True:
+            time.sleep(LEFT_AFTER / 10)
+            for job_id, job in jobs.copy().items():
+                if time.monotonic() - job.asked_at > LEFT_AFTER:
+                    forget(job_id)
 
     @app.middleware("http")
     async def only_this_pc(request: Request, call_next):
         # 다른 웹사이트가 이 서버로 요청을 보내 모델을 부르거나 결과를 읽지 못하게 한다.
         origin = request.headers.get("origin")
         host = urlsplit(f"//{request.headers.get('host', '')}")
-        if host.hostname not in LOCAL_HOSTS or (
+        if host.hostname not in hosts or (
             origin and urlsplit(origin).netloc != host.netloc
         ):
             return JSONResponse({"detail": "이 PC에서만 쓸 수 있습니다."}, 403)
@@ -243,7 +278,7 @@ def create_app(
         repo = library.repo()
         try:
             companies = library.companies(repo)
-            checked = repo.fetched()
+            checked = library.checked(repo)
         finally:
             repo.close()
         return {
@@ -253,18 +288,19 @@ def create_app(
             "fetch": fetcher.current.view() if fetcher.current else None,
             "models": [
                 {"name": c.name, "label": c.label, "local": c.local, "to": c.goes_to, "price": c.price}
-                for c in offered()
+                for c in models()
             ],
-            "model": choose().name,
+            "model": model_of("").name,
             "today": f"{date.today():%Y-%m-%d}",
+            "trial": trial.view() if trial else None,
         }
 
     @app.get("/api/companies")
     def search(q: str) -> list[dict]:
         repo = library.repo()
         try:
-            found = fetcher.search(repo, q[:50])
             ready = library.companies(repo)
+            found = fetcher.search(repo, q[:50], only=ready if trial else None)
         finally:
             repo.close()
         return [company_view(c, ready) for c in found]
@@ -281,7 +317,7 @@ def create_app(
         return {
             "company": company_view(found.company, ready) if found.company else None,
             "maybe": [company_view(c, ready) for c in found.maybe],
-            "times": {c.name: pace.before(c.name, c.local, count) for c in offered()} if count else {},
+            "times": {c.name: pace.before(c.name, c.local, count) for c in models()} if count else {},
         }
 
     @app.post("/api/companies/{code}/open")
@@ -289,7 +325,7 @@ def create_app(
         """화면에서 회사를 골랐다. 대조를 누르기 전에 공시를 읽어 둔다."""
         repo = library.repo()
         try:
-            ready = code in repo.stock_codes()
+            ready = code in library.companies(repo)
         finally:
             repo.close()
         if ready:
@@ -349,7 +385,9 @@ def create_app(
         if company is None:
             raise HTTPException(404, "받아 둔 공시가 없는 회사입니다.")
         # 여기서 연결되지 않으면 초안은 아무 데도 보내지 않은 채 끝난다.
-        backend = connect_model(choose(wanted.model))
+        choice = model_of(wanted.model)
+        backend = connect_model(choice)
+        wanted.model = choice.name
         each = LOCAL_CALLS_PER_SENTENCE if backend.local else CALLS_PER_SENTENCE
         llm = LLMClient(backend, max_calls=max(1, sentences) * each)
         job_id, job = uuid.uuid4().hex, Job(total=max(1, sentences))
@@ -374,6 +412,7 @@ def create_app(
         job = jobs.get(job_id)
         if not job:
             raise HTTPException(404, "대조 결과가 없습니다. 다시 시작해 주세요.")
+        job.asked_at = time.monotonic()
         error, result = job.error, job.result  # 끝났는지 먼저 보아야 마지막 문장을 빠뜨리지 않는다
         return {
             "step": job.step, "done": len(job.ends), "total": job.total, "left": job.time_left(),
@@ -389,7 +428,7 @@ def create_app(
 
     @app.post("/api/chat")
     def chat(wanted: ChatQuestion) -> dict:
-        repo = library.repo()
+        repo = library.repo(wanted.company)
         asked = None
         try:
             as_of = f"{date.today():%Y%m%d}"
@@ -406,7 +445,7 @@ def create_app(
             asked = (wanted.record, place)
             if place is not None:
                 answering.add(asked)
-            llm = LLMClient(connect_model(choose(wanted.model)), max_calls=8)
+            llm = LLMClient(connect_model(model_of(wanted.model)), max_calls=8)
             searcher = library.searcher(repo, wanted.company, as_of)
             searcher.rerank = connect_reranker()
             reply = ask(
@@ -499,10 +538,10 @@ def create_app(
     @app.get("/api/filings/{doc_id}/section")
     def section(doc_id: str, span: str = "", index: int | None = None) -> dict:
         try:
-            found = views.Section(views.filing_path(data_dir, doc_id), span, index)
+            found = views.Section(views.filing_path(library.folder(doc_id=doc_id), doc_id), span, index)
         except LookupError:
             raise HTTPException(404, "저장된 원문에서 이 부분을 찾지 못했습니다.") from None
-        repo = library.repo()
+        repo = library.repo(doc_id=doc_id)
         try:
             report, day = repo.filing_name(doc_id[:14])
         finally:
@@ -529,6 +568,15 @@ def load_tools() -> None:
     import openai  # noqa: F401
 
     shared_kiwi()
+
+
+def company_names(folder: Path, repo: Repo) -> dict[str, str]:
+    """그 폴더에 받아 둔 회사. {종목코드: 이름}"""
+    names = {}
+    for code in repo.stock_codes():
+        raw = next((folder / "raw").glob(f"{code}_*"), None)
+        names[code] = raw.name.partition("_")[2] if raw else code
+    return names
 
 
 def company_view(company: Listed, ready: dict[str, str]) -> dict:
@@ -560,9 +608,14 @@ class Keeper:
 
 
 class Line:
-    """대조를 부탁한 차례대로 한 번에 하나씩 한다. 함께 돌리면 둘 다 느려지고 남은 시간도 틀리게 나온다."""
+    """대조를 부탁한 차례대로 한 번에 하나씩 한다. 함께 돌리면 둘 다 느려지고 남은 시간도 틀리게 나온다.
 
-    def __init__(self):
+    Tracer와 체험판을 함께 켜 두면 프로그램이 둘이라, 파일 하나를 잠가 서로의 대조가 끝나기를 기다린다.
+    """
+
+    def __init__(self, lock: Path, quiet: bool = False):
+        self._lock = lock
+        self._quiet = quiet  # 오류 문구에 초안의 글이 섞일 수 있어, 체험판에서는 종류와 자리만 적는다
         self._waiting: SimpleQueue = SimpleQueue()
         threading.Thread(target=self._work, daemon=True).start()
 
@@ -571,10 +624,34 @@ class Line:
 
     def _work(self) -> None:
         while True:
+            work = self._waiting.get()
             try:
-                self._waiting.get()()
-            except Exception:  # 까닭은 명령 창에 남기고 다음 것을 한다
-                traceback.print_exc()
+                with self._turn():
+                    work()
+            except Exception as error:  # 까닭은 명령 창에 남기고 다음 것을 한다
+                print(where(error), file=sys.stderr) if self._quiet else traceback.print_exc()
+
+    @contextmanager
+    def _turn(self) -> Iterator[None]:
+        # 프로그램이 죽으면 잠금도 저절로 풀리는 SQLite의 잠금을 빌려 쓴다. 파일에 적는 것은 없다
+        db = None
+        try:
+            self._lock.parent.mkdir(parents=True, exist_ok=True)
+            db = sqlite3.connect(self._lock, timeout=3600, isolation_level=None)
+            db.execute("BEGIN EXCLUSIVE")
+        except (OSError, sqlite3.Error):
+            pass  # 잠그지 못해도 대조는 한다
+        try:
+            yield
+        finally:
+            if db:
+                db.close()
+
+
+def where(error: BaseException) -> str:
+    """오류의 종류와 난 자리. 문구에는 사용자의 글이 들어 있을 수 있어 뺀다."""
+    last = traceback.extract_tb(error.__traceback__)[-1]
+    return f"{type(error).__name__} ({Path(last.filename).name}:{last.lineno})"
 
 
 def run_job(
@@ -584,7 +661,7 @@ def run_job(
     if job.stop.is_set():
         return
     job.step = "공시를 읽는 중입니다"
-    repo = library.repo()
+    repo = library.repo(wanted.company)
 
     def report(result: SentenceResult) -> None:
         if job.stop.is_set():

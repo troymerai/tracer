@@ -6,6 +6,7 @@ tracer unread 259630                       읽지 못한 표 목록
 tracer show 259630 영업이익률 2026년3분기    수치 조회
 tracer verify 259630 초안.docx              초안 대조
 tracer app                                 브라우저 화면. 회사를 고르면 공시도 받는다
+tracer trial                               체험판. 링크를 받은 사람이 인터넷에서 써 본다 (--off 바로 끄기, --new 새 링크)
 tracer label                               라벨 검수 화면
 """
 
@@ -59,12 +60,17 @@ def main() -> int:
     app = commands.add_parser("app", help="브라우저 화면 열기")
     app.add_argument("--port", type=int, default=8600)
     app.add_argument("--no-open", action="store_true", help="브라우저를 열지 않는다")
+    trial = commands.add_parser("trial", help="링크를 받은 사람만 들어오는 체험판 켜기")
+    what = trial.add_mutually_exclusive_group()
+    what.add_argument("--off", action="store_true", help="링크를 바로 막고 체험판을 끈다")
+    what.add_argument("--new", action="store_true", help="새 링크를 만들고 앞의 링크를 막는다")
+    trial.add_argument("--days", type=float, default=14, help="링크를 쓸 수 있는 날수 (기본 14)")
     commands.add_parser("label", help="라벨 검수 화면 열기")
     commands.add_parser("grade", help="답을 채점하는 화면 열기")
     args = parser.parse_args()
     run = {
         "sync": run_sync, "parse": run_parse, "unread": run_unread, "show": run_show, "verify": run_verify,
-        "app": run_app, "label": run_label, "grade": run_grade,
+        "app": run_app, "trial": run_trial, "label": run_label, "grade": run_grade,
     }
     return run[args.command](args)
 
@@ -84,6 +90,14 @@ def run_app(args) -> int:
     # 같은 와이파이의 다른 기기에서도 접속하지 못하게 이 PC 주소에만 연다.
     uvicorn.run(create_app(), host="127.0.0.1", port=args.port, log_level="warning")
     return 0
+
+
+def run_trial(args) -> int:
+    from tracer.app import trial
+
+    if args.off:
+        return trial.turn_off()
+    return trial.renew(args.days) if args.new else trial.serve(days=args.days)
 
 
 def run_label(args) -> int:

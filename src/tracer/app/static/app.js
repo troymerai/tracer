@@ -13,10 +13,12 @@ async function api(path, options = {}) {
   try {
     response = await fetch(path, options);
   } catch {
-    throw new Error('Tracer가 꺼져 있습니다. 명령 창에서 다시 켜 주세요.');
+    throw new Error(info.trial ? '연결이 끊겼습니다. 잠시 뒤에 다시 해 보고, 그래도 안 되면 링크를 보낸 사람에게 알려 주세요.' : 'Tracer가 꺼져 있습니다. 명령 창에서 다시 켜 주세요.');
   }
   const body = await response.json().catch(() => ({}));
-  if (response.status >= 500 && !body.detail) throw new Error('Tracer에서 문제가 생겼습니다. 명령 창에 나온 내용을 알려 주세요.');
+  if (response.status >= 500 && !body.detail) {
+    throw new Error(info.trial ? '지금은 Tracer에 연결할 수 없습니다. 링크를 보낸 사람에게 알려 주세요.' : 'Tracer에서 문제가 생겼습니다. 명령 창에 나온 내용을 알려 주세요.');
+  }
   if (!response.ok) {
     const error = new Error(typeof body.detail === 'string' ? body.detail : '입력한 내용을 확인해 주세요.');
     error.status = response.status;
@@ -28,7 +30,7 @@ const post = (path, body) => api(path, {
   method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
 });
 
-let info = { companies: [], models: [] };
+let info = { companies: [], models: [] }; // 체험판이면 trial에 끝나는 날과 예시 초안이 있다
 let tab = 'draft';
 let stage = 'start'; // start, run, review
 let job = null;
@@ -239,7 +241,7 @@ async function start() {
   if (asking()) return fail('어느 회사의 초안인지 골라 주세요.');
   if (!company) return fail('회사를 먼저 골라 주세요.');
   if (!usable()) {
-    if (!coming()) return fail('공시를 받지 못했습니다. 위의 내용을 확인해 주세요.');
+    if (!coming()) return fail(info.trial ? '체험판에서 지원하는 회사를 골라 주세요.' : '공시를 받지 못했습니다. 위의 내용을 확인해 주세요.');
     queued = true; // 공시를 다 받으면 이어서 대조한다
     return;
   }
@@ -718,7 +720,7 @@ function valueTable([head, ...rows]) {
 function drawLog() {
   const out = [make('div', 'it')];
   out[0].append(make('p', '', !company ? '위에서 회사를 먼저 골라 주세요.'
-    : usable() ? `${company.name} 공시에 대해 물어보세요.` : '공시를 다 받으면 물어볼 수 있습니다.'));
+    : usable() ? `${company.name} 공시에 대해 물어보세요.` : info.trial ? NOT_IN_TRIAL : '공시를 다 받으면 물어볼 수 있습니다.'));
   for (const entry of log) {
     out.push(make('div', 'me', entry.question));
     const box = make('div', 'it');
@@ -888,7 +890,7 @@ function picker(id) {
       row.id = `${id}-${i}`;
       row.setAttribute('aria-selected', 'false');
       row.append(make('b', '', c.name), make('span', '', c.code));
-      row.append(make('i', '', c.ready ? '받아 둠' : c.old ? '예전 회사일 수 있음' : ''));
+      if (!info.trial) row.append(make('i', '', c.ready ? '받아 둠' : c.old ? '예전 회사일 수 있음' : ''));
       row.onmousedown = event => event.preventDefault(); // 누르는 동안 목록이 닫히지 않게 한다
       row.onclick = () => take(c);
       return row;
@@ -904,7 +906,7 @@ function picker(id) {
     fill();
     input.select(); // 바로 다른 이름을 치면 바뀌게 한다
   };
-  const mine = () => open(info.companies.map(c => ({ ...c, ready: true })), '다른 회사는 이름이나 종목코드로 찾으세요.');
+  const mine = () => open(info.companies.map(c => ({ ...c, ready: true })), info.trial ? '' : '다른 회사는 이름이나 종목코드로 찾으세요.');
   const look = async () => {
     const query = input.value.replace(/[ㄱ-ㅎㅏ-ㅣ]+$/, '').trim(); // 아직 덜 친 글자
     const now = ++turn;
@@ -913,7 +915,7 @@ function picker(id) {
     try {
       const companies = await api(`/api/companies?q=${encodeURIComponent(query)}`);
       if (now !== turn) return;
-      open(companies, companies.length ? '' : '찾는 상장사가 없습니다. 종목코드 6자리로도 찾아보세요.');
+      open(companies, companies.length ? '' : info.trial ? '체험판에 없는 회사입니다. 이 칸을 비우면 쓸 수 있는 회사가 모두 나옵니다.' : '찾는 상장사가 없습니다. 종목코드 6자리로도 찾아보세요.');
       if (companies.length) mark(0);
     } catch (error) {
       if (now === turn) open([], error.message);
@@ -953,7 +955,7 @@ function choose(picked, download = true) {
   }
   // 오늘 이미 확인한 회사는 다시 묻지 않는다. 버튼으로는 언제든 확인할 수 있다.
   const today = new Date().toLocaleDateString('sv');
-  if (!download || (company.ready && company.checked?.slice(0, 10) === today)) drawCompany();
+  if (info.trial || !download || (company.ready && company.checked?.slice(0, 10) === today)) drawCompany();
   else fetchCompany();
 }
 async function fetchCompany() {
@@ -1011,6 +1013,7 @@ function companyState() {
     b.onclick = action;
     return b;
   };
+  if (info.trial) return company.ready ? [] : [make('p', 'bad', NOT_IN_TRIAL)];
   const again = label => button(label, fetchCompany);
   if (company.waits) {
     box.push(make('b', '', `${fetching.name} 공시를 먼저 받고 있습니다. 끝나면 ${company.name} 공시를 이어서 받습니다.`), make('progress'));
@@ -1048,6 +1051,7 @@ function companyState() {
   box.push(again('새 공시 확인'));
   return box;
 }
+const NOT_IN_TRIAL = '체험판에서는 지원하지 않는 회사입니다. 위의 회사 칸을 눌러 목록에 있는 회사를 골라 주세요.';
 const OLD_ONES = '예전에 받아 둔 공시로는 지금도 대조하고 물어볼 수 있습니다.';
 const NO_FILINGS = '이 회사의 공시가 이 PC에 없습니다. 이어서 묻거나 원문을 보려면 먼저 받아 주세요.';
 const FIRST_TIME = '처음 보는 회사라 최근 3년 공시를 모두 받습니다. 보통 10~20초 걸립니다. Tracer를 켜 둔 명령 창만 닫지 않으면 브라우저를 닫아도 계속 받습니다.';
@@ -1096,10 +1100,11 @@ let draftId = ''; // 보고 있는 초안의 기록. 저장하지 않으면 비�
 let listSize = MORE, listTurn = 0, listTimer = 0, listSeen = '';
 let naming = false; // 이름을 바꾸는 중이면 목록을 다시 그리지 않는다
 let openTurn = 0;
-const current = () => (tab === 'draft' ? draftId : log.length ? chatId : '');
+const current = () => (info.trial ? '' : tab === 'draft' ? draftId : log.length ? chatId : '');
 
 async function loadList() {
   clearTimeout(listTimer);
+  if (info.trial) return; // 체험판은 아무것도 남기지 않는다
   const mine = ++listTurn;
   const query = $('find').value.trim();
   let found;
@@ -1216,7 +1221,8 @@ async function wipe(id) {
 // 떠나면 다시 볼 수 없는 작업이 있으면 먼저 묻는다.
 async function mayLeave(kind) {
   const lost = kind === 'draft' ? stage !== 'start' && (!draftId || result?.unsaved) : log.some(e => !e.saved && !e.error);
-  const why = keeping ? '지금 작업 가운데 이전 기록에 남지 않은 것이 있습니다.' : '기록 저장이 꺼져 있어 지금 작업은 남지 않습니다.';
+  const why = info.trial ? '체험판은 작업을 저장하지 않습니다.'
+    : keeping ? '지금 작업 가운데 이전 기록에 남지 않은 것이 있습니다.' : '기록 저장이 꺼져 있어 지금 작업은 남지 않습니다.';
   return !lost || sure('지금 작업을 닫을까요?', `${why} 닫으면 다시 볼 수 없습니다.`, '닫기');
 }
 async function startNew() {
@@ -1336,6 +1342,11 @@ function draw() {
 }
 function drawModel() {
   const { local, to, price } = info.models.find(m => m.name === $('model').value) ?? {};
+  if (info.trial) {
+    $('hint').textContent = [times[info.model], '초안은 만든 사람의 PC에서만 처리하고 저장하지 않습니다.'].filter(Boolean).join(' ');
+    $('chat-hint').textContent = '질문을 저장하지 않습니다';
+    return;
+  }
   $('hint').textContent = [times[$('model').value], local
     ? '이 PC에 설치한 모델을 씁니다. 초안은 PC 밖으로 나가지 않습니다.'
     : `시작하면 초안 문장과 관련 공시 일부가 ${to}로 전송됩니다. 비용은 10문장에 ${price}입니다.`].filter(Boolean).join(' ');
@@ -1408,12 +1419,34 @@ $('wipe').onclick = async () => {
 $('sure-yes').onclick = () => $('sure').close('yes');
 $('sure-no').onclick = () => $('sure').close('');
 
+// 체험판. 이전 기록과 모델 고르기를 치우고 안내와 예시 초안을 놓는다.
+function dressTrial() {
+  const { until, example } = info.trial;
+  const [, month, day] = until.split('-').map(Number);
+  keeping = false;
+  document.title = 'Tracer 체험판';
+  document.body.classList.add('trial');
+  document.querySelector('.bar b').textContent = 'Tracer 체험판';
+  document.querySelector('.bar').append($('fresh'));
+  $('side').hidden = document.querySelector('.bar .pick').hidden = true;
+  $('company').placeholder = '초안에서 찾거나 직접 고르기';
+  $('trial').hidden = false;
+  $('trial-note').textContent = `시험판입니다. 입력한 내용은 저장하지 않지만, 공개되지 않은 초안은 넣지 말아 주세요.\n회사 ${info.companies.length}곳의 공시와 대조할 수 있고, ${month}월 ${day}일까지 열려 있습니다.`;
+  $('example').onclick = () => {
+    resetStart();
+    $('txt').value = example;
+    findCompany();
+    $('run').scrollIntoView({ block: 'nearest' });
+  };
+}
+
 (async () => {
   try {
     info = await api('/api/start');
   } catch (error) {
     return fail(error.message);
   }
+  if (info.trial) dressTrial();
   const [name, id] = location.hash.slice(1).split('/');
   fold(small() || (localStorage.getItem('side') ?? (innerWidth < 1200 ? 'folded' : 'open')) === 'folded');
   const option = (value, text) => { const o = make('option', '', text); o.value = value; return o; };
@@ -1426,5 +1459,5 @@ $('sure-no').onclick = () => $('sure').close('');
   findCompany(); // 새로 고쳐도 브라우저가 글을 남겨 둘 때가 있다
   go(name === 'ask' ? 'ask' : 'draft');
   await loadList();
-  if (id) openRecord(id);
+  if (id && !info.trial) openRecord(id);
 })();

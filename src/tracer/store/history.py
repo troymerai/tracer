@@ -194,6 +194,30 @@ class History:
         }
 
 
+class NoHistory:
+    """아무것도 남기지 않는 기록. 체험하는 사람이 쓴 글은 디스크에 닿지 않는다."""
+
+    def is_on(self) -> bool:
+        return False
+
+    def start_draft(self, *args) -> bool:
+        return False
+
+    def add_question(self, *args) -> None:
+        return None
+
+    def recent(self, *args) -> tuple[list[dict], bool]:
+        return [], False
+
+    def open(self, record_id: str) -> None:
+        return None
+
+    def _nothing(self, *args) -> bool:
+        return False
+
+    turn = fill = finish = mark = rename = remove = remove_all = _nothing
+
+
 def _is_on(db: sqlite3.Connection) -> bool:
     row = db.execute("SELECT value FROM setting WHERE name = 'on'").fetchone()
     return not row or row[0] == "1"  # 고른 적이 없으면 켜져 있다

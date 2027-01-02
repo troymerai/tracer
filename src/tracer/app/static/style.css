@@ -107,6 +107,14 @@ label{font-size:14px;font-weight:700;display:block}
 #start small{display:block;font-size:13px;color:#555;margin-top:10px}
 progress{display:block;width:100%;height:10px;accent-color:#c8161d;margin:20px 0}
 
+/* 체험판. 이전 기록과 모델 고르기가 없고, 새로 시작은 위쪽 줄에 있다 */
+#trial{border-left:4px solid #c8161d;background:#f6f6f3;padding:12px 16px;margin:0 0 18px;font-size:14px}
+#trial p{margin:0 0 10px;white-space:pre-line}
+.trial main{grid-template-columns:minmax(0,1fr) minmax(0,1.12fr)}
+.trial main.one{grid-template-columns:minmax(0,1fr)}
+.trial .bar #fresh{margin:0 0 0 auto;min-height:34px;padding:0 12px;color:var(--ink);border:1px solid var(--line);border-radius:3px;font-size:14px}
+.trial .bar #fresh:hover{background:var(--ui)}
+
 /* 문장 고치기 */
 .nums{display:flex;flex-wrap:wrap;gap:4px;align-items:center}
 .nums button{min-width:36px;min-height:32px;border:1px solid var(--line);background:none;color:var(--ink);border-radius:2px}
@@ -207,7 +215,7 @@ form .go{border-radius:23px}
 @media(max-width:900px){
   html,body{height:auto}
   body{display:block}
-  main,main.one{grid-template-columns:minmax(0,1fr)}
+  main,main.one,.trial main{grid-template-columns:minmax(0,1fr)}
   #side,#side.folded{width:auto;border-right:0;border-bottom:1px solid var(--line)}
   #side.folded .head{padding:0 6px;justify-content:flex-start}
   #side.folded #fold{writing-mode:horizontal-tb;letter-spacing:0;padding:0 10px}

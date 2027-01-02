@@ -1,7 +1,7 @@
 """화면에서 고른 회사의 공시를 뒤에서 받는다. 한 번에 한 회사만 받는다."""
 
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Container
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -76,7 +76,7 @@ class Fetcher:
         self,
         data_dir: Path,
         open_repo: Callable[[], Repo],
-        connect: ConnectDart,
+        connect: ConnectDart | None,  # 없으면 받아 둔 회사 목록만 보고, 새로 받지 않는다
         finished: Callable[[str, bool], None],  # (종목코드, 달라진 공시가 있는지)
     ):
         self._data_dir = data_dir
@@ -88,13 +88,13 @@ class Fetcher:
         self._lock = threading.Lock()
         self.current: Fetch | None = None
 
-    def search(self, repo: Repo, query: str) -> list[Company]:
+    def search(self, repo: Repo, query: str, only: Container[str] | None = None) -> list[Company]:
         with self._lock:
             if self._list.older_than(7):
                 self._refresh(repo)
-            found = self._list.search(query)
+            found = self._list.search(query, only=only)
             # 새로 상장했거나 이름을 바꾼 회사일 수 있다.
-            if not found and self._list.older_than(1):
+            if not found and only is None and self._list.older_than(1):
                 self._refresh(repo)
                 found = self._list.search(query)
         return found
@@ -111,6 +111,8 @@ class Fetcher:
         return finder.find(draft)
 
     def _refresh(self, repo: Repo) -> None:
+        if not self._connect:
+            return
         client = self._connect(repo)
         try:
             self._list.refresh(client)

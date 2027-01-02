@@ -14,11 +14,14 @@ SCHEMA = Path(__file__).with_name("schema.sql")
 
 
 class Repo:
-    def __init__(self, path: Path):
-        path.parent.mkdir(parents=True, exist_ok=True)
+    def __init__(self, path: Path, read_only: bool = False):
         self.path = path
+        self._read_only = read_only  # 체험판은 읽기만 한다
         self._own = threading.local()
         self._opened: list[sqlite3.Connection] = []
+        if read_only:
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
         self.db.executescript(SCHEMA.read_text(encoding="utf-8"))
 
     @property
@@ -26,7 +29,8 @@ class Repo:
         """스레드마다 따로 연다. 여러 문장을 함께 대조할 때 연결 하나를 나누어 쓰면 읽다가 오류가 난다."""
         if not hasattr(self._own, "db"):
             # 공시를 저장하는 동안 다른 화면에서 읽으면 서로 기다린다. 닫는 일은 다른 스레드에서 한다.
-            self._own.db = sqlite3.connect(self.path, timeout=60, check_same_thread=False)
+            name = f"{self.path.absolute().as_uri()}?mode=ro" if self._read_only else self.path
+            self._own.db = sqlite3.connect(name, timeout=60, check_same_thread=False, uri=self._read_only)
             self._opened.append(self._own.db)
         return self._own.db
 
